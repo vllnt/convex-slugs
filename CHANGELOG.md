@@ -13,7 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Rows stored by 0.2.0 in the old form keep resolving with the input that reserved them.
 - New internal mutation `normalizeStoredSlugs` moves those old rows to the new form in one run
   (`npx convex run --component slugs mutations:normalizeStoredSlugs '{}'`). It leaves and reports a
-  row whose new form another resource already holds.
+  row whose new form another resource already holds, with both resources and both forms, in its
+  result and in the deployment logs. A redirect from an old name whose new form is a live slug is
+  deleted, as `reserve` does, so links to that name now reach the live slug instead of
+  redirecting.
 - Renaming an old-form row to its new form no longer records a redirect to itself.
 - The docs now say that `rename` and `release` update every redirect into the slug in one
   mutation, so a resource renamed many thousands of times can hit Convex limits.

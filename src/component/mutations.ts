@@ -255,23 +255,57 @@ export const rename = mutation({
 const NORMALIZE_BATCH = 100;
 const MAX_NORMALIZE_BATCH = 500;
 
-/** A row {@link normalizeStoredSlugs} left as is because its NFC form is taken. */
+/**
+ * A row {@link normalizeStoredSlugs} left as is because its NFC form is taken.
+ * `slug` is the value as stored (not NFC); `nfcSlug` is the taken NFC form. For
+ * a `slugs` row, `resourceRef` holds `slug` and `heldBy` holds `nfcSlug`. For a
+ * `redirects` row, `slug` redirects to `toSlug` and `nfcSlug` to `otherToSlug`.
+ */
 interface Conflict {
   table: "slugs" | "redirects";
   scope: string;
   slug: string;
+  nfcSlug: string;
   resourceRef?: string;
+  heldBy?: string;
+  toSlug?: string;
+  otherToSlug?: string;
+}
+
+const conflictValidator = v.object({
+  table: v.union(v.literal("slugs"), v.literal("redirects")),
+  scope: v.string(),
+  slug: v.string(),
+  nfcSlug: v.string(),
+  resourceRef: v.optional(v.string()),
+  heldBy: v.optional(v.string()),
+  toSlug: v.optional(v.string()),
+  otherToSlug: v.optional(v.string()),
+});
+
+/**
+ * JSON with every non-ASCII UTF-16 code unit escaped as `\uXXXX`, so an old
+ * form and its NFC form differ visibly in the logs and the values can be
+ * pasted into `npx convex run` arguments as is.
+ */
+function asciiJson(value: unknown): string {
+  let out = "";
+  for (const unit of JSON.stringify(value).split("")) {
+    const code = unit.charCodeAt(0);
+    out += code < 0x7f ? unit : `\\u${code.toString(16).padStart(4, "0")}`;
+  }
+  return out;
 }
 
 /**
  * Move one `slugs` row stored by 0.2.0 to its NFC form, with the redirects that
- * point at it. Returns `"conflict"` and changes nothing when another row
+ * point at it. Returns the conflict, and changes nothing, when another row
  * already holds the NFC form.
  */
 async function normalizeSlugRow(
   ctx: MutationCtx,
   row: Doc<"slugs">,
-): Promise<"unchanged" | "fixed" | "conflict"> {
+): Promise<"unchanged" | "fixed" | Conflict> {
   const slug = storedSlug(row.slug);
   if (slug === row.slug) {
     return "unchanged";
@@ -281,7 +315,14 @@ async function normalizeSlugRow(
     .withIndex("by_scope_slug", (q) => q.eq("scope", row.scope).eq("slug", slug))
     .first();
   if (holder !== null) {
-    return "conflict";
+    return {
+      table: "slugs",
+      scope: row.scope,
+      slug: row.slug,
+      nfcSlug: slug,
+      resourceRef: row.resourceRef,
+      heldBy: holder.resourceRef,
+    };
   }
   await ctx.db.patch("slugs", row._id, { slug });
   const inbound = await ctx.db
@@ -301,13 +342,13 @@ async function normalizeSlugRow(
 /**
  * Move one `redirects` row whose old name 0.2.0 stored to the NFC form of that
  * name. A redirect from a name that is live again is deleted, as `reserve`
- * does. Returns `"conflict"` and changes nothing when another redirect already
+ * does. Returns the conflict, and changes nothing, when another redirect already
  * starts at the NFC form.
  */
 async function normalizeRedirectRow(
   ctx: MutationCtx,
   row: Doc<"redirects">,
-): Promise<"unchanged" | "fixed" | "conflict"> {
+): Promise<"unchanged" | "fixed" | Conflict> {
   const fromSlug = storedSlug(row.fromSlug);
   if (fromSlug === row.fromSlug) {
     return "unchanged";
@@ -331,7 +372,14 @@ async function normalizeRedirectRow(
     return "fixed";
   }
   if (other !== null) {
-    return "conflict";
+    return {
+      table: "redirects",
+      scope: row.scope,
+      slug: row.fromSlug,
+      nfcSlug: fromSlug,
+      toSlug: row.toSlug,
+      otherToSlug: other.toSlug,
+    };
   }
   await ctx.db.patch("redirects", row._id, { fromSlug });
   return "fixed";
@@ -359,14 +407,7 @@ export const normalizeStoredSlugs = internalMutation({
   },
   returns: v.object({
     fixed: v.number(),
-    conflicts: v.array(
-      v.object({
-        table: v.union(v.literal("slugs"), v.literal("redirects")),
-        scope: v.string(),
-        slug: v.string(),
-        resourceRef: v.optional(v.string()),
-      }),
-    ),
+    conflicts: v.array(conflictValidator),
     isDone: v.boolean(),
   }),
   handler: async (
@@ -382,37 +423,29 @@ export const normalizeStoredSlugs = internalMutation({
       });
     }
     const paginationOpts = { cursor: args.cursor ?? null, numItems: batch };
-    let fixed = 0;
-    const conflicts: Conflict[] = [];
+    const outcomes: ("unchanged" | "fixed" | Conflict)[] = [];
     let page: { isDone: boolean; continueCursor: string };
     if (table === "slugs") {
       const result = await ctx.db.query("slugs").paginate(paginationOpts);
       for (const row of result.page) {
-        const outcome = await normalizeSlugRow(ctx, row);
-        fixed += outcome === "fixed" ? 1 : 0;
-        if (outcome === "conflict") {
-          conflicts.push({
-            table,
-            scope: row.scope,
-            slug: row.slug,
-            resourceRef: row.resourceRef,
-          });
-        }
+        outcomes.push(await normalizeSlugRow(ctx, row));
       }
       page = result;
     } else {
       const result = await ctx.db.query("redirects").paginate(paginationOpts);
       for (const row of result.page) {
-        const outcome = await normalizeRedirectRow(ctx, row);
-        fixed += outcome === "fixed" ? 1 : 0;
-        if (outcome === "conflict") {
-          conflicts.push({ table, scope: row.scope, slug: row.fromSlug });
-        }
+        outcomes.push(await normalizeRedirectRow(ctx, row));
       }
       page = result;
     }
+    const fixed = outcomes.filter((outcome) => outcome === "fixed").length;
+    const conflicts = outcomes.filter(
+      (outcome): outcome is Conflict => typeof outcome === "object",
+    );
     for (const conflict of conflicts) {
-      console.warn("normalizeStoredSlugs: NFC form already taken", conflict);
+      console.warn(
+        `normalizeStoredSlugs: NFC form already taken ${asciiJson(conflict)}`,
+      );
     }
     const next = page.isDone
       ? table === "slugs"

@@ -281,7 +281,11 @@ the component runs.
   `npx convex run --component slugs mutations:normalizeStoredSlugs '{}'` (add
   `--prod` for production). It pages through both tables on its own and is
   safe to run again. A row whose new form another resource already holds is
-  left as is and logged as a conflict; release one of the two to settle it.
+  left as is and reported as a conflict: the call returns the first page's
+  conflicts, and every page logs its own as
+  `normalizeStoredSlugs: NFC form already taken {...}`, so check the
+  deployment logs after the run. See
+  [docs/API.md](docs/API.md#normalization) for how to settle one.
 - `rename` and `release` update every redirect that points at the slug in one
   mutation, and each rename of a resource adds one. A resource renamed many
   thousands of times can exceed Convex's per-mutation read or write limits, and

@@ -704,7 +704,14 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
     expect(first).toEqual({
       fixed: 0,
       conflicts: [
-        { table: "slugs", scope, slug: decomposed, resourceRef: "carol" },
+        {
+          table: "slugs",
+          scope,
+          slug: decomposed,
+          nfcSlug: composed,
+          resourceRef: "carol",
+          heldBy: "mallory",
+        },
       ],
       isDone: false,
     });
@@ -721,9 +728,56 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
       }),
     ).toEqual({
       fixed: 0,
-      conflicts: [{ table: "redirects", scope, slug: "j\u030C" }],
+      conflicts: [
+        {
+          table: "redirects",
+          scope,
+          slug: "j\u030C",
+          nfcSlug: "\u01F0",
+          toSlug: "a",
+          otherToSlug: "b",
+        },
+      ],
       isDone: true,
     });
+  });
+
+  test("logs each conflict with non-ASCII escaped", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await t.mutation(internal.mutations.normalizeStoredSlugs, {
+      table: "slugs",
+    });
+    expect(warn).toHaveBeenCalledWith(
+      'normalizeStoredSlugs: NFC form already taken {"table":"slugs","scope":"global","slug":"h\\u0331","nfcSlug":"\\u1e96","resourceRef":"carol","heldBy":"mallory"}',
+    );
+    warn.mockRestore();
+  });
+
+  test("a conflict is settled through the component's release", async () => {
+    const t = setup();
+    const seed = async () => {
+      await t.run(async (ctx) => {
+        for (const doc of await ctx.db.query("slugs").collect()) {
+          await ctx.db.delete("slugs", doc._id);
+        }
+        await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+        await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
+      });
+    };
+    // Keep the NFC holder: release the reported value exactly as stored.
+    await seed();
+    await t.mutation(api.mutations.release, { scope, slug: decomposed });
+    expect((await rows(t)).slugs).toEqual([[composed, "mallory"]]);
+    // Keep the old row instead: release the NFC form, then run the fix-up again.
+    await seed();
+    await t.mutation(api.mutations.release, { scope, slug: composed });
+    expect((await runAll(t)).fixed).toBe(1);
+    expect((await rows(t)).slugs).toEqual([[composed, "carol"]]);
   });
 
   test("deletes an old-name redirect whose NFC form is a live slug", async () => {
