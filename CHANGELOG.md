@@ -23,6 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Docs: in `docs/API.md`, the step that settles a `normalizeStoredSlugs` conflict by renaming now
   ends with running `normalizeStoredSlugs` again, which deletes the leftover redirect from the old
   name.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are refused instead
+  of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid private-pattern
+  secret line.
 
 ## [0.2.0] - 2026-11-28
 
