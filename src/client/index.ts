@@ -10,6 +10,7 @@ import {
   DEFAULT_MIN_LENGTH,
   DEFAULT_SCOPE,
   normalizeSlug,
+  slugKey,
   validateSlug,
 } from "../shared.js";
 import type { SlugConstraints } from "../shared.js";
@@ -132,8 +133,14 @@ export class Slugs {
     };
   }
 
+  /** The form a slug is validated and stored in. */
   private norm(slug: string): string {
     return normalizeSlug(slug, this.foldCase);
+  }
+
+  /** The key sent to the component, which also matches rows stored by 0.2.0. */
+  private key(slug: string): string {
+    return slugKey(slug, this.foldCase);
   }
 
   private scopeOf(scope: string | undefined): string {
@@ -163,14 +170,13 @@ export class Slugs {
     resourceRef: string,
     scope?: string,
   ): Promise<SlugWriteResult> {
-    const normalized = this.norm(slug);
-    const reason = validateSlug(normalized, this.constraints);
+    const reason = validateSlug(this.norm(slug), this.constraints);
     if (reason !== null) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.reserve, {
       scope: this.scopeOf(scope),
-      slug: normalized,
+      slug: this.key(slug),
       resourceRef,
       bounds: this.bounds,
     });
@@ -187,7 +193,7 @@ export class Slugs {
   release(ctx: RunMutationCtx, slug: string, scope?: string): Promise<null> {
     return ctx.runMutation(this.component.mutations.release, {
       scope: this.scopeOf(scope),
-      slug: this.norm(slug),
+      slug: this.key(slug),
     });
   }
 
@@ -208,15 +214,14 @@ export class Slugs {
     toSlug: string,
     scope?: string,
   ): Promise<SlugWriteResult> {
-    const normalizedTo = this.norm(toSlug);
-    const reason = validateSlug(normalizedTo, this.constraints);
+    const reason = validateSlug(this.norm(toSlug), this.constraints);
     if (reason !== null) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.rename, {
       scope: this.scopeOf(scope),
-      fromSlug: this.norm(fromSlug),
-      toSlug: normalizedTo,
+      fromSlug: this.key(fromSlug),
+      toSlug: this.key(toSlug),
       bounds: this.bounds,
     });
   }
@@ -231,7 +236,7 @@ export class Slugs {
   resolve(ctx: RunQueryCtx, slug: string, scope?: string): Promise<string | null> {
     return ctx.runQuery(this.component.queries.resolve, {
       scope: this.scopeOf(scope),
-      slug: this.norm(slug),
+      slug: this.key(slug),
     });
   }
 
@@ -250,7 +255,7 @@ export class Slugs {
   ): Promise<string | null> {
     return ctx.runQuery(this.component.queries.redirectFor, {
       scope: this.scopeOf(scope),
-      slug: this.norm(slug),
+      slug: this.key(slug),
     });
   }
 

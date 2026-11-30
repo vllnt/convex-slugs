@@ -277,8 +277,59 @@ removes them. Renaming such a slug to a shorter one works; `reserve` or
 ## Normalization
 
 Every slug argument goes through `String.prototype.normalize("NFC")`, then
-`.trim()`, then `.toLowerCase()` when `foldCase` is `true`. Reserved words are
+`.trim()`, then `.toLowerCase()` when `foldCase` is `true`, then NFC again,
+because a lowercased letter can compose with a following mark (`"H"` + U+0331
+lowercases to `"h"` + U+0331, which is U+1E96 `"ẖ"`). Reserved words are
 normalized the same way, so `reservedWords: ["Admin"]` blocks `admin`.
+
+The client sends the component the slug before the last NFC step. The
+component looks that key up first and then its NFC form, and stores the NFC
+form. Versions up to 0.2.0 stored the key without the last NFC step, so rows
+they wrote for such letters keep resolving, renaming and releasing with the
+same input as before; renaming or re-reserving one stores the NFC form.
+
+To move all such rows at once, run the internal fix-up mutation once after
+upgrading (the component name is the one you mounted, `slugs` by default):
+
+```sh
+npx convex run --component slugs mutations:normalizeStoredSlugs '{}'
+```
+
+It pages through `slugs`, then `redirects` (`batch` rows per page, default
+100, at most 500; other values throw `INVALID_ARGUMENT`), scheduling itself
+for the next page, and moves each slug and old name to its NFC form, together
+with the redirects that point at it. Rows already in NFC form are skipped, so
+running it again changes nothing. A redirect from an old name whose NFC form
+is a live slug is deleted, as `reserve` does, so links to that name now reach
+the live slug instead of redirecting.
+
+A row whose NFC form another row already holds is left unchanged and reported
+as a conflict. The call returns only its own page's `conflicts`; every page,
+including the scheduled ones, logs each conflict with `console.warn` as
+`normalizeStoredSlugs: NFC form already taken {...}`, with non-ASCII
+characters escaped as `\uXXXX`, so check the deployment logs after the run. A
+conflict has `table`, `scope`, `slug` (the value as stored, not NFC) and
+`nfcSlug` (the taken NFC form). A `slugs` conflict adds `resourceRef` (holds
+`slug`) and `heldBy` (holds `nfcSlug`); a `redirects` conflict adds `toSlug`
+(where `slug` redirects) and `otherToSlug` (where `nfcSlug` redirects).
+
+Settle a `slugs` conflict by calling the component's `release` directly, not
+through the `Slugs` client: the client normalizes `slug` to `nfcSlug` and would
+free the other holder. The component looks the value up exactly as given
+first, so:
+
+- To keep `heldBy` on the name, release the old row by its stored value:
+  `npx convex run --component slugs mutations:release '{"scope":"global","slug":"h\u0331"}'`
+  (paste `scope` and `slug` from the log line). That resource then has no slug;
+  reserve another one for it if needed.
+- To keep `resourceRef` on the name, release `nfcSlug` the same way (or with
+  the client), then run `normalizeStoredSlugs` again to move the old row.
+- To give `resourceRef` a different name, call the component's `rename` with
+  `fromSlug` set to the stored `slug`.
+
+Settle a `redirects` conflict by releasing nothing: the old name keeps
+redirecting to `toSlug` for callers that pass it as stored, and `nfcSlug` keeps
+redirecting to `otherToSlug`.
 
 - NFC makes precomposed and combining-character spellings of the same letter
   one slug. It does not apply compatibility folding (NFKC), confusable

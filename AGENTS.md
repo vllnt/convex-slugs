@@ -39,7 +39,7 @@ src/
 └── component/
     ├── schema.ts           # sandboxed tables: slugs + redirects
     ├── convex.config.ts    # defineComponent("slugs")
-    ├── mutations.ts        # reserve, release, rename
+    ├── mutations.ts        # reserve, release, rename (+ internal normalizeStoredSlugs fix-up)
     ├── queries.ts          # resolve, redirectFor, slugForResource
     └── validators.ts       # shared validators
 ```
@@ -67,8 +67,11 @@ src/
 - **`release` deletes inbound redirects.** Releasing a slug removes all `redirects` rows whose
   `toSlug` equals the released slug, preventing `redirectFor` from pointing at a dead target.
 - **NFC normalization unifies canonically equivalent spellings.** `normalizeSlug` applies
-  `String.prototype.normalize("NFC")` before trimming and case-folding, so precomposed and
-  combining-character forms of the same letter collide. It does not merge look-alike
+  `String.prototype.normalize("NFC")` before trimming and case-folding and again after
+  case-folding (a lowercased letter can compose with a following mark), so precomposed and
+  combining-character forms of the same letter collide. The client sends `slugKey` (the form
+  before the last NFC, which 0.2.0 stored); the component looks it up first, then its NFC form
+  (`lookupKeys`), and stores the NFC form, so rows 0.2.0 stored keep matching. It does not merge look-alike
   characters (homoglyphs), compatibility forms (NFKC) or zero-width characters; hosts restrict
   the alphabet with `pattern`.
 - **Explicit self-rename guard.** `rename(fromSlug, toSlug)` where `fromSlug === toSlug` is

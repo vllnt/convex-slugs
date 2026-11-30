@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { ComponentApi } from "../component/_generated/component.js";
 import { Slugs } from "./index.js";
 import type { SlugsComponent } from "./index.js";
+import { normalizeSlug } from "../shared.js";
 
 const component = {
   mutations: { reserve: "reserve", release: "release", rename: "rename" },
@@ -125,5 +126,14 @@ describe("Slugs client options", () => {
     expect((thrown as ConvexError<{ code: string }>).data.code).toBe(
       "INVALID_OPTIONS",
     );
+  });
+});
+
+describe("normalizeSlug", () => {
+  test("is idempotent when lowercasing makes a letter NFC composes", () => {
+    // "H" + U+0331 lowercases to "h" + U+0331, which NFC composes to U+1E96.
+    const once = normalizeSlug("H\u0331", true);
+    expect(once).toBe("\u1E96");
+    expect(normalizeSlug(once, true)).toBe(once);
   });
 });

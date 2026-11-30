@@ -33,20 +33,56 @@ export interface SlugConstraints {
 }
 
 /**
- * Normalize a slug for storage/lookup. `foldCase` lowercases (the default —
- * handles are case-insensitive); when false the raw case is preserved.
+ * The lookup key the client sends: NFC, then `trim()`, then lowercase when
+ * `foldCase` is `true`. Versions up to 0.2.0 stored this key as is. It is not
+ * always NFC: lowercasing can make a sequence that NFC composes further
+ * ("H" + U+0331 becomes "h" + U+0331, whose NFC form is U+1E96). The component
+ * looks the key up as sent first, so rows stored that way keep matching, and
+ * stores its NFC form ({@link storedSlug}).
  *
- * Applies Unicode NFC normalization before trimming so visually-identical
- * slugs with different compositions (e.g. precomposed vs. combining-character
- * forms) are treated as the same string.
+ * @param slug - Raw, host-supplied slug.
+ * @param foldCase - Lowercase when `true`.
+ * @returns The lookup key.
+ */
+export function slugKey(slug: string, foldCase: boolean): string {
+  const normalized = slug.normalize("NFC").trim();
+  return foldCase ? normalized.toLowerCase() : normalized;
+}
+
+/**
+ * The form a slug key is stored in: its NFC form, so spellings that look the
+ * same are one slug.
+ *
+ * @param key - A lookup key (output of {@link slugKey}).
+ * @returns The NFC form of `key`.
+ */
+export function storedSlug(key: string): string {
+  return key.normalize("NFC");
+}
+
+/**
+ * The keys to look a slug up by, in order: the key as sent (rows stored by
+ * versions up to 0.2.0), then its stored form when that differs.
+ *
+ * @param key - A lookup key (output of {@link slugKey}).
+ * @returns One or two keys.
+ */
+export function lookupKeys(key: string): string[] {
+  const stored = storedSlug(key);
+  return stored === key ? [key] : [key, stored];
+}
+
+/**
+ * Normalize a slug to the form it is validated and stored in: {@link slugKey},
+ * then NFC again. `foldCase` lowercases (the default — handles are
+ * case-insensitive); when false the raw case is preserved.
  *
  * @param slug - Raw, host-supplied slug.
  * @param foldCase - Lowercase before comparison when `true`.
  * @returns The NFC-normalized, trimmed (and optionally lowercased) slug.
  */
 export function normalizeSlug(slug: string, foldCase: boolean): string {
-  const normalized = slug.normalize("NFC").trim();
-  return foldCase ? normalized.toLowerCase() : normalized;
+  return storedSlug(slugKey(slug, foldCase));
 }
 
 /**
