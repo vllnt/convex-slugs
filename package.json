@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-slugs",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Convex component for unique slugs, handles and usernames per scope, with rename redirects, a TypeScript client and React hooks.",
   "license": "MIT",
   "type": "module",
