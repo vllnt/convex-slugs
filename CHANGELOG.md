@@ -4,19 +4,24 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.1] - 2026-11-30
 
 ### Fixed
 
 - Slugs are normalized with NFC again after lowercasing, so look-alike spellings such as `"H̱"`
   and `"ẖ"` are one slug, and the slug `slugForResource` returns resolves back to its resource.
   Rows stored by 0.2.0 in the old form keep resolving with the input that reserved them.
+  Rollback limit: 0.2.0 looks up only the old form, so after rows are stored or moved to the new
+  form, rolling back to 0.2.0 makes them miss for input that lowercases into the old form (`"H̱"`);
+  the one-character spelling (`"ẖ"`) still matches.
 - New internal mutation `normalizeStoredSlugs` moves those old rows to the new form in one run
   (`npx convex run --component slugs mutations:normalizeStoredSlugs '{}'`). It leaves and reports a
   row whose new form another resource already holds, with both resources and both forms, in its
   result and in the deployment logs. A redirect from an old name whose new form is a live slug is
   deleted, as `reserve` does, so links to that name now reach the live slug instead of
-  redirecting.
+  redirecting. Run it once after upgrading: until then a row stored by 0.2.0 is found only by the
+  input that reserved it (not by `"ẖ"` or by the value `slugForResource` returns), so another
+  resource can reserve that look-alike.
 - Renaming an old-form row to its new form no longer records a redirect to itself.
 - Length, pattern and reserved-word checks in `reserve` and `rename` see the composed form. For
   these letters the slug can be shorter than the input: with `minLength: 2`, `"H̱"` (2 characters
@@ -27,9 +32,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Docs: in `docs/API.md`, the step that settles a `normalizeStoredSlugs` conflict by renaming now
   ends with running `normalizeStoredSlugs` again, which deletes the leftover redirect from the old
   name.
-- Privacy check: same result on macOS as on Linux (unsupported pattern forms are refused instead
-  of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid private-pattern
-  secret line.
+
+### Changed
+
+- Internal: the privacy check gives the same result on macOS as on Linux (unsupported pattern
+  forms are refused instead of silently missing), its scripts run on macOS bash 3.2, and CI fails
+  red on an invalid private-pattern secret line. No effect on the published package.
 
 ## [0.2.0] - 2026-11-28
 
