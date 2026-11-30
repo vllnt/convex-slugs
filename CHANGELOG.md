@@ -19,7 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   row whose new form another resource already holds, with both resources and both forms, in its
   result and in the deployment logs. A redirect from an old name whose new form is a live slug is
   deleted, as `reserve` does, so links to that name now reach the live slug instead of
-  redirecting.
+  redirecting. Run it once after upgrading: until then a row stored by 0.2.0 is found only by the
+  input that reserved it (not by `"ẖ"` or by the value `slugForResource` returns), so another
+  resource can reserve that look-alike.
 - Renaming an old-form row to its new form no longer records a redirect to itself.
 - Length, pattern and reserved-word checks in `reserve` and `rename` see the composed form. For
   these letters the slug can be shorter than the input: with `minLength: 2`, `"H̱"` (2 characters
