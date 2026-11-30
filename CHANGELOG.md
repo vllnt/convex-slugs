@@ -11,6 +11,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Slugs are normalized with NFC again after lowercasing, so look-alike spellings such as `"H̱"`
   and `"ẖ"` are one slug, and the slug `slugForResource` returns resolves back to its resource.
   Rows stored by 0.2.0 in the old form keep resolving with the input that reserved them.
+- The docs now say that `rename` and `release` update every redirect into the slug in one
+  mutation, so a resource renamed many thousands of times can hit Convex limits.
 
 ## [0.2.0] - 2026-11-28
 

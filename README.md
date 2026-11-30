@@ -277,6 +277,10 @@ the component runs.
   re-reserving it stores the new form. Until then, neither the old form that
   `slugForResource` returns nor `"ẖ"` typed as one character matches the row,
   so another resource can reserve that spelling.
+- `rename` and `release` update every redirect that points at the slug in one
+  mutation, and each rename of a resource adds one. A resource renamed many
+  thousands of times can exceed Convex's per-mutation read or write limits, and
+  then neither call succeeds for it.
 - There is no list, search or history API. The component stores only the
   current holder of each slug and one redirect per old name.
 
