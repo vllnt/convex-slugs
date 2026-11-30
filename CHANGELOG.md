@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Slugs are normalized with NFC again after lowercasing, so look-alike spellings such as `"H̱"`
+  and `"ẖ"` are one slug, and the slug `slugForResource` returns resolves back to its resource.
+  Rows stored by 0.2.0 in the old form keep resolving with the input that reserved them.
+
 ## [0.2.0] - 2026-11-28
 
 ### Fixed

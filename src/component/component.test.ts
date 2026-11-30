@@ -549,3 +549,87 @@ describe("slugs component — rows stored over the cap by an older version", () 
     ).toBe("c");
   });
 });
+
+describe("slugs component — letters that compose only after lowercasing", () => {
+  // "H" + U+0331 has no precomposed capital, so NFC leaves it as two code
+  // points; lowercased it is "h" + U+0331, which NFC composes to U+1E96.
+  const upper = "H̱";
+  const decomposed = "ẖ";
+  const composed = "ẖ";
+
+  function client(t: ReturnType<typeof setup>) {
+    const runner = {
+      runMutation: (ref: unknown, args: unknown) =>
+        t.mutation(ref as typeof api.mutations.reserve, args as never),
+      runQuery: (ref: unknown, args: unknown) =>
+        t.query(ref as typeof api.queries.resolve, args as never),
+    } as unknown as Parameters<Slugs["reserve"]>[0] &
+      Parameters<Slugs["resolve"]>[0];
+    return { runner, slugs: new Slugs(api as unknown as SlugsComponent) };
+  }
+
+  test("look-alike spellings are one slug", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    expect(await slugs.reserve(runner, composed, "alice")).toEqual({ ok: true });
+    expect(await slugs.reserve(runner, upper, "mallory")).toEqual({
+      ok: false,
+      reason: "SLUG_TAKEN",
+    });
+    expect(await slugs.resolve(runner, upper)).toBe("alice");
+  });
+
+  test("the slug a resource holds resolves back to it", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    expect(await slugs.reserve(runner, upper, "bob")).toEqual({ ok: true });
+    const held = await slugs.slugForResource(runner, "bob");
+    expect(held).toBe(composed);
+    expect(await slugs.resolve(runner, held ?? "")).toBe("bob");
+    await slugs.release(runner, held ?? "");
+    expect(await slugs.resolve(runner, upper)).toBeNull();
+  });
+
+  test("a row an earlier version stored in the old form keeps working", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    await t.mutation(internal.mutations.insertRaw, {
+      scope,
+      slug: decomposed,
+      resourceRef: "carol",
+    });
+    // The same input that reserved it still finds it, and it still blocks it.
+    expect(await slugs.resolve(runner, upper)).toBe("carol");
+    expect(await slugs.reserve(runner, upper, "mallory")).toEqual({
+      ok: false,
+      reason: "SLUG_TAKEN",
+    });
+    // Renaming it away records a redirect from the stored form.
+    expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
+    expect(await slugs.redirectFor(runner, upper)).toBe("carol-2");
+    expect(await slugs.resolve(runner, "carol-2")).toBe("carol");
+    // Renaming back stores the composed form, and the old redirect is gone.
+    expect(await slugs.rename(runner, "carol-2", upper)).toEqual({ ok: true });
+    expect(await slugs.slugForResource(runner, "carol")).toBe(composed);
+    expect(await slugs.redirectFor(runner, upper)).toBeNull();
+    expect(await slugs.resolve(runner, composed)).toBe("carol");
+  });
+
+  test("release with the old input removes the old row and its redirects", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    await t.mutation(internal.mutations.insertRaw, {
+      scope,
+      slug: decomposed,
+      resourceRef: "dave",
+    });
+    await t.mutation(internal.mutations.insertRedirectRaw, {
+      scope,
+      fromSlug: "old",
+      toSlug: decomposed,
+    });
+    await slugs.release(runner, upper);
+    expect(await slugs.resolve(runner, upper)).toBeNull();
+    expect(await slugs.redirectFor(runner, "old")).toBeNull();
+  });
+});

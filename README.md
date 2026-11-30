@@ -224,8 +224,9 @@ the component runs.
 ## Limits and gotchas
 
 - Slugs are normalized before every write and lookup: Unicode NFC, then
-  `trim()`, then `toLowerCase()` unless `foldCase: false`. `" Ada "` and `"ada"`
-  are the same slug by default. NFC does not merge look-alike characters from
+  `trim()`, then `toLowerCase()` unless `foldCase: false`, then NFC again (a
+  lowercased letter can compose with a following mark: `"H̱"` and `"ẖ"` are
+  one slug). `" Ada "` and `"ada"` are the same slug by default. NFC does not merge look-alike characters from
   different scripts, compatibility forms (NFKC) or zero-width characters; use
   `pattern` to restrict the alphabet.
 - `minLength` and `maxLength` count UTF-16 code units of the normalized slug
@@ -269,6 +270,13 @@ the component runs.
 - Rows that 0.1.0 stored under scope `""` can still be read with `resolve`,
   `redirectFor` and `slugForResource`, but `reserve`, `release` and `rename`
   reject `scope: ""` with `INVALID_ARGUMENT`.
+- Up to 0.2.0 the last NFC step was missing, so a slug such as `"H̱"` was
+  stored as `"h"` + U+0331 instead of `"ẖ"`. Those rows keep working: every
+  lookup tries the key 0.2.0 used first, then the stored form, so the input
+  that reserved such a row still resolves, renames and releases it. Renaming or
+  re-reserving it stores the new form. Until then, neither the old form that
+  `slugForResource` returns nor `"ẖ"` typed as one character matches the row,
+  so another resource can reserve that spelling.
 - There is no list, search or history API. The component stores only the
   current holder of each slug and one redirect per old name.
 

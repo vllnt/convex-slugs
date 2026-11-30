@@ -1,6 +1,9 @@
 import { ConvexError, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel.js";
 import { internalMutation, mutation } from "./_generated/server.js";
+import type { MutationCtx } from "./_generated/server.js";
 import { lengthBounds, reserveResult } from "./validators.js";
+import { lookupKeys, storedSlug } from "../shared.js";
 
 /**
  * Hard cap, in UTF-16 code units (`string.length`), on the slug, `scope` and
@@ -55,10 +58,52 @@ function slugOutOfBounds(
 }
 
 /**
+ * The row holding `slug` in `scope`: looked up as sent (rows stored by versions
+ * up to 0.2.0), then by its NFC form.
+ */
+async function findSlug(
+  ctx: MutationCtx,
+  scope: string,
+  slug: string,
+): Promise<Doc<"slugs"> | null> {
+  const rows = await Promise.all(
+    lookupKeys(slug).map((key) =>
+      ctx.db
+        .query("slugs")
+        .withIndex("by_scope_slug", (q) => q.eq("scope", scope).eq("slug", key))
+        .first(),
+    ),
+  );
+  return rows.find((row) => row !== null) ?? null;
+}
+
+/** Delete every redirect in `scope` whose `field` is one of `keys`. */
+async function deleteRedirects(
+  ctx: MutationCtx,
+  scope: string,
+  field: "fromSlug" | "toSlug",
+  keys: string[],
+): Promise<void> {
+  const index = field === "fromSlug" ? "by_scope_from" : "by_scope_to";
+  const rows = await Promise.all(
+    keys.map((key) =>
+      ctx.db
+        .query("redirects")
+        .withIndex(index, (q) => q.eq("scope", scope).eq(field, key))
+        .collect(),
+    ),
+  );
+  for (const row of rows.flat()) {
+    await ctx.db.delete("redirects", row._id);
+  }
+}
+
+/**
  * Reserve `slug` for `resourceRef` within `scope`. The slug arrives already
- * normalized by the client; `bounds` re-guards empty/oversized input at the
- * trust boundary. If the slug was a live redirect target's source, that stale
- * redirect row is removed (the slug is a live name again).
+ * normalized by the client and is stored in its NFC form; `bounds` re-guards
+ * empty/oversized input at the trust boundary. If the slug was a live redirect
+ * target's source, that stale redirect row is removed (the slug is a live name
+ * again).
  *
  * @returns `{ ok: true }`, or `{ ok: false, reason }` where reason is
  * `SLUG_INVALID` (empty, outside `bounds` or over {@link MAX_INPUT_LENGTH}) or
@@ -75,30 +120,17 @@ export const reserve = mutation({
   returns: reserveResult,
   handler: async (ctx, args) => {
     assertArgs(args);
-    if (slugOutOfBounds(args.slug, args.bounds)) {
+    const slug = storedSlug(args.slug);
+    if (slugOutOfBounds(slug, args.bounds)) {
       return { ok: false, reason: "SLUG_INVALID" as const };
     }
-    const existing = await ctx.db
-      .query("slugs")
-      .withIndex("by_scope_slug", (q) =>
-        q.eq("scope", args.scope).eq("slug", args.slug),
-      )
-      .first();
-    if (existing !== null) {
+    if ((await findSlug(ctx, args.scope, args.slug)) !== null) {
       return { ok: false, reason: "SLUG_TAKEN" as const };
     }
-    const dangling = await ctx.db
-      .query("redirects")
-      .withIndex("by_scope_from", (q) =>
-        q.eq("scope", args.scope).eq("fromSlug", args.slug),
-      )
-      .collect();
-    for (const row of dangling) {
-      await ctx.db.delete("redirects", row._id);
-    }
+    await deleteRedirects(ctx, args.scope, "fromSlug", lookupKeys(args.slug));
     await ctx.db.insert("slugs", {
       scope: args.scope,
-      slug: args.slug,
+      slug,
       resourceRef: args.resourceRef,
     });
     return { ok: true };
@@ -119,24 +151,13 @@ export const release = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     assertArgs(args);
-    const existing = await ctx.db
-      .query("slugs")
-      .withIndex("by_scope_slug", (q) =>
-        q.eq("scope", args.scope).eq("slug", args.slug),
-      )
-      .first();
+    const existing = await findSlug(ctx, args.scope, args.slug);
     if (existing !== null) {
       await ctx.db.delete("slugs", existing._id);
     }
-    const inbound = await ctx.db
-      .query("redirects")
-      .withIndex("by_scope_to", (q) =>
-        q.eq("scope", args.scope).eq("toSlug", args.slug),
-      )
-      .collect();
-    for (const row of inbound) {
-      await ctx.db.delete("redirects", row._id);
-    }
+    const released =
+      existing === null ? lookupKeys(args.slug) : [existing.slug];
+    await deleteRedirects(ctx, args.scope, "toSlug", released);
     return null;
   },
 });
@@ -177,64 +198,48 @@ export const rename = mutation({
     if (args.fromSlug === args.toSlug) {
       return { ok: false, reason: "SLUG_TAKEN" as const };
     }
-    if (slugOutOfBounds(args.toSlug, args.bounds)) {
+    const toSlug = storedSlug(args.toSlug);
+    if (slugOutOfBounds(toSlug, args.bounds)) {
       return { ok: false, reason: "SLUG_INVALID" as const };
     }
-    const from = await ctx.db
-      .query("slugs")
-      .withIndex("by_scope_slug", (q) =>
-        q.eq("scope", args.scope).eq("slug", args.fromSlug),
-      )
-      .first();
+    const from = await findSlug(ctx, args.scope, args.fromSlug);
     if (from === null) {
       return { ok: false, reason: "SLUG_NOT_FOUND" as const };
     }
-    const taken = await ctx.db
-      .query("slugs")
-      .withIndex("by_scope_slug", (q) =>
-        q.eq("scope", args.scope).eq("slug", args.toSlug),
-      )
-      .first();
-    if (taken !== null) {
+    if ((await findSlug(ctx, args.scope, args.toSlug)) !== null) {
       return { ok: false, reason: "SLUG_TAKEN" as const };
     }
-    await ctx.db.patch("slugs", from._id, { slug: args.toSlug });
+    // The key the row was stored under (the 0.2.0 form for an older row).
+    const fromSlug = from.slug;
+    await ctx.db.patch("slugs", from._id, { slug: toSlug });
 
     // `toSlug` is a live name again: drop its own redirect first, so renaming
     // back (A->B, B->A) cannot repoint it into a self-loop A->A below.
-    const stale = await ctx.db
-      .query("redirects")
-      .withIndex("by_scope_from", (q) =>
-        q.eq("scope", args.scope).eq("fromSlug", args.toSlug),
-      )
-      .collect();
-    for (const row of stale) {
-      await ctx.db.delete("redirects", row._id);
-    }
+    await deleteRedirects(ctx, args.scope, "fromSlug", lookupKeys(args.toSlug));
 
     const inbound = await ctx.db
       .query("redirects")
       .withIndex("by_scope_to", (q) =>
-        q.eq("scope", args.scope).eq("toSlug", args.fromSlug),
+        q.eq("scope", args.scope).eq("toSlug", fromSlug),
       )
       .collect();
     for (const row of inbound) {
-      await ctx.db.patch("redirects", row._id, { toSlug: args.toSlug });
+      await ctx.db.patch("redirects", row._id, { toSlug });
     }
 
     const existing = await ctx.db
       .query("redirects")
       .withIndex("by_scope_from", (q) =>
-        q.eq("scope", args.scope).eq("fromSlug", args.fromSlug),
+        q.eq("scope", args.scope).eq("fromSlug", fromSlug),
       )
       .first();
     if (existing !== null) {
-      await ctx.db.patch("redirects", existing._id, { toSlug: args.toSlug });
+      await ctx.db.patch("redirects", existing._id, { toSlug });
     } else {
       await ctx.db.insert("redirects", {
         scope: args.scope,
-        fromSlug: args.fromSlug,
-        toSlug: args.toSlug,
+        fromSlug,
+        toSlug,
       });
     }
     return { ok: true };

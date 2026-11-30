@@ -277,8 +277,16 @@ removes them. Renaming such a slug to a shorter one works; `reserve` or
 ## Normalization
 
 Every slug argument goes through `String.prototype.normalize("NFC")`, then
-`.trim()`, then `.toLowerCase()` when `foldCase` is `true`. Reserved words are
+`.trim()`, then `.toLowerCase()` when `foldCase` is `true`, then NFC again,
+because a lowercased letter can compose with a following mark (`"H"` + U+0331
+lowercases to `"h"` + U+0331, which is U+1E96 `"ẖ"`). Reserved words are
 normalized the same way, so `reservedWords: ["Admin"]` blocks `admin`.
+
+The client sends the component the slug before the last NFC step. The
+component looks that key up first and then its NFC form, and stores the NFC
+form. Versions up to 0.2.0 stored the key without the last NFC step, so rows
+they wrote for such letters keep resolving, renaming and releasing with the
+same input as before; renaming or re-reserving one stores the NFC form.
 
 - NFC makes precomposed and combining-character spellings of the same letter
   one slug. It does not apply compatibility folding (NFKC), confusable
