@@ -325,7 +325,10 @@ first, so:
 - To keep `resourceRef` on the name, release `nfcSlug` the same way (or with
   the client), then run `normalizeStoredSlugs` again to move the old row.
 - To give `resourceRef` a different name, call the component's `rename` with
-  `fromSlug` set to the stored `slug`.
+  `fromSlug` set to the stored `slug`, then run `normalizeStoredSlugs` again.
+  The rename records a redirect from the stored `slug`, which looks the same
+  as `nfcSlug`; it is harmless (`resolve` finds the live `nfcSlug` first) and
+  the fix-up run deletes it.
 
 Settle a `redirects` conflict by releasing nothing: the old name keeps
 redirecting to `toSlug` for callers that pass it as stored, and `nfcSlug` keeps

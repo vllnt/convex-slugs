@@ -20,6 +20,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Renaming an old-form row to its new form no longer records a redirect to itself.
 - The docs now say that `rename` and `release` update every redirect into the slug in one
   mutation, so a resource renamed many thousands of times can hit Convex limits.
+- Docs: in `docs/API.md`, the step that settles a `normalizeStoredSlugs` conflict by renaming now
+  ends with running `normalizeStoredSlugs` again, which deletes the leftover redirect from the old
+  name.
 
 ## [0.2.0] - 2026-11-28
 
