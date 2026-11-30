@@ -18,6 +18,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted, as `reserve` does, so links to that name now reach the live slug instead of
   redirecting.
 - Renaming an old-form row to its new form no longer records a redirect to itself.
+- Length, pattern and reserved-word checks in `reserve` and `rename` see the composed form. For
+  these letters the slug can be shorter than the input: with `minLength: 2`, `"H̱"` (2 characters
+  typed, 1 once composed) is now `SLUG_INVALID`, and a `pattern` that only allowed the decomposed
+  spelling now rejects it.
 - The docs now say that `rename` and `release` update every redirect into the slug in one
   mutation, so a resource renamed many thousands of times can hit Convex limits.
 - Docs: in `docs/API.md`, the step that settles a `normalizeStoredSlugs` conflict by renaming now
