@@ -39,7 +39,7 @@ src/
 └── component/
     ├── schema.ts           # sandboxed tables: slugs + redirects
     ├── convex.config.ts    # defineComponent("slugs")
-    ├── mutations.ts        # reserve, release, rename
+    ├── mutations.ts        # reserve, release, rename (+ internal normalizeStoredSlugs fix-up)
     ├── queries.ts          # resolve, redirectFor, slugForResource
     └── validators.ts       # shared validators
 ```

@@ -288,6 +288,22 @@ form. Versions up to 0.2.0 stored the key without the last NFC step, so rows
 they wrote for such letters keep resolving, renaming and releasing with the
 same input as before; renaming or re-reserving one stores the NFC form.
 
+To move all such rows at once, run the internal fix-up mutation once after
+upgrading (the component name is the one you mounted, `slugs` by default):
+
+```sh
+npx convex run --component slugs mutations:normalizeStoredSlugs '{}'
+```
+
+It pages through `slugs`, then `redirects` (`batch` rows per page, default
+100, at most 500; other values throw `INVALID_ARGUMENT`), scheduling itself
+for the next page, and moves each slug and old name to its NFC form, together
+with the redirects that point at it. Rows already in NFC form are skipped, so
+running it again changes nothing. A row whose NFC form another row already
+holds is left unchanged, returned in `conflicts` for its page and logged with
+`console.warn`; release one of the two to settle it. A redirect from an old
+name whose NFC form is a live slug is deleted, as `reserve` does.
+
 - NFC makes precomposed and combining-character spellings of the same letter
   one slug. It does not apply compatibility folding (NFKC), confusable
   detection or zero-width-character stripping; use `pattern` to restrict the

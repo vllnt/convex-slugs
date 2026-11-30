@@ -276,7 +276,12 @@ the component runs.
   that reserved such a row still resolves, renames and releases it. Renaming or
   re-reserving it stores the new form. Until then, neither the old form that
   `slugForResource` returns nor `"ẖ"` typed as one character matches the row,
-  so another resource can reserve that spelling.
+  so another resource can reserve that spelling. To move every such row to the
+  new form, run the fix-up once after upgrading:
+  `npx convex run --component slugs mutations:normalizeStoredSlugs '{}'` (add
+  `--prod` for production). It pages through both tables on its own and is
+  safe to run again. A row whose new form another resource already holds is
+  left as is and logged as a conflict; release one of the two to settle it.
 - `rename` and `release` update every redirect that points at the slug in one
   mutation, and each rename of a resource adds one. A resource renamed many
   thousands of times can exceed Convex's per-mutation read or write limits, and

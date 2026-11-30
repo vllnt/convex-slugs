@@ -1,6 +1,6 @@
 import type { FunctionArgs } from "convex/server";
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api.js";
 import schema from "./schema.js";
 import { Slugs } from "../client/index.js";
@@ -631,5 +631,142 @@ describe("slugs component — letters that compose only after lowercasing", () =
     await slugs.release(runner, upper);
     expect(await slugs.resolve(runner, upper)).toBeNull();
     expect(await slugs.redirectFor(runner, "old")).toBeNull();
+  });
+});
+
+describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () => {
+  const decomposed = "h\u0331"; // stored by 0.2.0 for "H̱"
+  const composed = "\u1E96";
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function runAll(t: ReturnType<typeof setup>, batch?: number) {
+    vi.useFakeTimers();
+    const first = await t.mutation(
+      internal.mutations.normalizeStoredSlugs,
+      batch === undefined ? {} : { batch },
+    );
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    return first;
+  }
+
+  async function rows(t: ReturnType<typeof setup>) {
+    return await t.run(async (ctx) => ({
+      slugs: (await ctx.db.query("slugs").collect()).map((r) => [
+        r.slug,
+        r.resourceRef,
+      ]),
+      redirects: (await ctx.db.query("redirects").collect()).map((r) => [
+        r.fromSlug,
+        r.toSlug,
+      ]),
+    }));
+  }
+
+  test("moves old rows and their redirects to the NFC form", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+      await ctx.db.insert("slugs", { scope, slug: "plain", resourceRef: "erin" });
+      await ctx.db.insert("redirects", { scope, fromSlug: "old", toSlug: decomposed });
+      await ctx.db.insert("redirects", { scope, fromSlug: "j\u030C", toSlug: "plain" });
+    });
+    await runAll(t, 1);
+    expect(await rows(t)).toEqual({
+      slugs: [
+        [composed, "carol"],
+        ["plain", "erin"],
+      ],
+      redirects: [
+        ["old", composed],
+        ["\u01F0", "plain"],
+      ],
+    });
+    // The value slugForResource returns now resolves, and the look-alike is taken.
+    expect(await t.query(api.queries.resolve, { scope, slug: composed })).toBe("carol");
+    expect(await reserve(t, composed, "mallory")).toEqual({
+      ok: false,
+      reason: "SLUG_TAKEN",
+    });
+  });
+
+  test("leaves and reports a row whose NFC form another resource holds", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
+      await ctx.db.insert("redirects", { scope, fromSlug: "j\u030C", toSlug: "a" });
+      await ctx.db.insert("redirects", { scope, fromSlug: "\u01F0", toSlug: "b" });
+    });
+    const first = await runAll(t);
+    expect(first).toEqual({
+      fixed: 0,
+      conflicts: [
+        { table: "slugs", scope, slug: decomposed, resourceRef: "carol" },
+      ],
+      isDone: false,
+    });
+    const after = await rows(t);
+    expect(after.slugs).toEqual([
+      [decomposed, "carol"],
+      [composed, "mallory"],
+    ]);
+    // The redirect whose NFC old name already has a redirect is left too.
+    expect(after.redirects).toContainEqual(["j\u030C", "a"]);
+    expect(
+      await t.mutation(internal.mutations.normalizeStoredSlugs, {
+        table: "redirects",
+      }),
+    ).toEqual({
+      fixed: 0,
+      conflicts: [{ table: "redirects", scope, slug: "j\u030C" }],
+      isDone: true,
+    });
+  });
+
+  test("deletes an old-name redirect whose NFC form is a live slug", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "carol" });
+      await ctx.db.insert("redirects", { scope, fromSlug: decomposed, toSlug: "gone" });
+    });
+    await runAll(t);
+    expect((await rows(t)).redirects).toEqual([]);
+  });
+
+  test("is idempotent and changes nothing on a second run", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+    });
+    expect((await runAll(t)).fixed).toBe(1);
+    const before = await rows(t);
+    expect(await runAll(t)).toEqual({ fixed: 0, conflicts: [], isDone: false });
+    expect(await rows(t)).toEqual(before);
+    expect(
+      await t.mutation(internal.mutations.normalizeStoredSlugs, {
+        table: "redirects",
+      }),
+    ).toEqual({ fixed: 0, conflicts: [], isDone: true });
+  });
+
+  test.each([0, 501, 1.5])("rejects batch %s", async (batch) => {
+    const t = setup();
+    await expect(
+      t.mutation(internal.mutations.normalizeStoredSlugs, { batch }),
+    ).rejects.toMatchObject({ data: { code: "INVALID_ARGUMENT" } });
+  });
+
+  test("rename from an old row to its NFC form records no redirect", async () => {
+    const t = setup();
+    await t.mutation(internal.mutations.insertRaw, {
+      scope,
+      slug: decomposed,
+      resourceRef: "carol",
+    });
+    expect(await rename(t, decomposed, composed)).toEqual({ ok: true });
+    expect(await rows(t)).toEqual({ slugs: [[composed, "carol"]], redirects: [] });
   });
 });

@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import { internalMutation, mutation } from "./_generated/server.js";
 import type { MutationCtx } from "./_generated/server.js";
@@ -227,6 +228,10 @@ export const rename = mutation({
       await ctx.db.patch("redirects", row._id, { toSlug });
     }
 
+    // Moving a 0.2.0 row to its NFC form keeps the same name: no redirect.
+    if (storedSlug(fromSlug) === toSlug) {
+      return { ok: true };
+    }
     const existing = await ctx.db
       .query("redirects")
       .withIndex("by_scope_from", (q) =>
@@ -243,6 +248,184 @@ export const rename = mutation({
       });
     }
     return { ok: true };
+  },
+});
+
+/** Default and largest page size of {@link normalizeStoredSlugs}. */
+const NORMALIZE_BATCH = 100;
+const MAX_NORMALIZE_BATCH = 500;
+
+/** A row {@link normalizeStoredSlugs} left as is because its NFC form is taken. */
+interface Conflict {
+  table: "slugs" | "redirects";
+  scope: string;
+  slug: string;
+  resourceRef?: string;
+}
+
+/**
+ * Move one `slugs` row stored by 0.2.0 to its NFC form, with the redirects that
+ * point at it. Returns `"conflict"` and changes nothing when another row
+ * already holds the NFC form.
+ */
+async function normalizeSlugRow(
+  ctx: MutationCtx,
+  row: Doc<"slugs">,
+): Promise<"unchanged" | "fixed" | "conflict"> {
+  const slug = storedSlug(row.slug);
+  if (slug === row.slug) {
+    return "unchanged";
+  }
+  const holder = await ctx.db
+    .query("slugs")
+    .withIndex("by_scope_slug", (q) => q.eq("scope", row.scope).eq("slug", slug))
+    .first();
+  if (holder !== null) {
+    return "conflict";
+  }
+  await ctx.db.patch("slugs", row._id, { slug });
+  const inbound = await ctx.db
+    .query("redirects")
+    .withIndex("by_scope_to", (q) =>
+      q.eq("scope", row.scope).eq("toSlug", row.slug),
+    )
+    .collect();
+  for (const redirect of inbound) {
+    await ctx.db.patch("redirects", redirect._id, { toSlug: slug });
+  }
+  // The NFC form is a live name now, so no redirect may start at it.
+  await deleteRedirects(ctx, row.scope, "fromSlug", [slug]);
+  return "fixed";
+}
+
+/**
+ * Move one `redirects` row whose old name 0.2.0 stored to the NFC form of that
+ * name. A redirect from a name that is live again is deleted, as `reserve`
+ * does. Returns `"conflict"` and changes nothing when another redirect already
+ * starts at the NFC form.
+ */
+async function normalizeRedirectRow(
+  ctx: MutationCtx,
+  row: Doc<"redirects">,
+): Promise<"unchanged" | "fixed" | "conflict"> {
+  const fromSlug = storedSlug(row.fromSlug);
+  if (fromSlug === row.fromSlug) {
+    return "unchanged";
+  }
+  const [live, other] = await Promise.all([
+    ctx.db
+      .query("slugs")
+      .withIndex("by_scope_slug", (q) =>
+        q.eq("scope", row.scope).eq("slug", fromSlug),
+      )
+      .first(),
+    ctx.db
+      .query("redirects")
+      .withIndex("by_scope_from", (q) =>
+        q.eq("scope", row.scope).eq("fromSlug", fromSlug),
+      )
+      .first(),
+  ]);
+  if (live !== null) {
+    await ctx.db.delete("redirects", row._id);
+    return "fixed";
+  }
+  if (other !== null) {
+    return "conflict";
+  }
+  await ctx.db.patch("redirects", row._id, { fromSlug });
+  return "fixed";
+}
+
+/**
+ * One-off fix-up for rows stored by 0.2.0 and earlier, which could hold a slug
+ * that is not in NFC form (a letter that composes only after lowercasing, such
+ * as "h" + U+0331 for "H̱"). Pages through `slugs`, then `redirects`, and moves
+ * each such slug or old name to its NFC form. A row whose NFC form another row
+ * already holds is left as is and reported in `conflicts` (and logged), so the
+ * host can decide which resource keeps the name. Idempotent: rows already in
+ * NFC form are skipped. Schedules itself for the next page until both tables
+ * are done, so one call from `npx convex run` fixes everything.
+ *
+ * @returns This page's counts: rows `fixed`, `conflicts` left, and whether this
+ * was the last page of the last table.
+ * @throws `INVALID_ARGUMENT` when `batch` is not an integer from 1 to 500.
+ */
+export const normalizeStoredSlugs = internalMutation({
+  args: {
+    table: v.optional(v.union(v.literal("slugs"), v.literal("redirects"))),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    batch: v.optional(v.number()),
+  },
+  returns: v.object({
+    fixed: v.number(),
+    conflicts: v.array(
+      v.object({
+        table: v.union(v.literal("slugs"), v.literal("redirects")),
+        scope: v.string(),
+        slug: v.string(),
+        resourceRef: v.optional(v.string()),
+      }),
+    ),
+    isDone: v.boolean(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ fixed: number; conflicts: Conflict[]; isDone: boolean }> => {
+    const table = args.table ?? "slugs";
+    const batch = args.batch ?? NORMALIZE_BATCH;
+    if (!Number.isInteger(batch) || batch < 1 || batch > MAX_NORMALIZE_BATCH) {
+      throw new ConvexError({
+        code: "INVALID_ARGUMENT",
+        message: `batch must be an integer from 1 to ${String(MAX_NORMALIZE_BATCH)}`,
+      });
+    }
+    const paginationOpts = { cursor: args.cursor ?? null, numItems: batch };
+    let fixed = 0;
+    const conflicts: Conflict[] = [];
+    let page: { isDone: boolean; continueCursor: string };
+    if (table === "slugs") {
+      const result = await ctx.db.query("slugs").paginate(paginationOpts);
+      for (const row of result.page) {
+        const outcome = await normalizeSlugRow(ctx, row);
+        fixed += outcome === "fixed" ? 1 : 0;
+        if (outcome === "conflict") {
+          conflicts.push({
+            table,
+            scope: row.scope,
+            slug: row.slug,
+            resourceRef: row.resourceRef,
+          });
+        }
+      }
+      page = result;
+    } else {
+      const result = await ctx.db.query("redirects").paginate(paginationOpts);
+      for (const row of result.page) {
+        const outcome = await normalizeRedirectRow(ctx, row);
+        fixed += outcome === "fixed" ? 1 : 0;
+        if (outcome === "conflict") {
+          conflicts.push({ table, scope: row.scope, slug: row.fromSlug });
+        }
+      }
+      page = result;
+    }
+    for (const conflict of conflicts) {
+      console.warn("normalizeStoredSlugs: NFC form already taken", conflict);
+    }
+    const next = page.isDone
+      ? table === "slugs"
+        ? { table: "redirects" as const, cursor: null }
+        : null
+      : { table, cursor: page.continueCursor };
+    if (next !== null) {
+      await ctx.scheduler.runAfter(0, internal.mutations.normalizeStoredSlugs, {
+        ...next,
+        batch,
+      });
+    }
+    return { fixed, conflicts, isDone: next === null };
   },
 });
 
