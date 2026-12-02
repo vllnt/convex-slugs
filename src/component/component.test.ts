@@ -604,7 +604,7 @@ describe("slugs component — letters that compose only after lowercasing", () =
       ok: false,
       reason: "SLUG_TAKEN",
     });
-    // Renaming it away records a redirect from the stored form.
+    // Renaming it away records a redirect from the name (stored in NFC form).
     expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
     expect(await slugs.redirectFor(runner, upper)).toBe("carol-2");
     expect(await slugs.resolve(runner, "carol-2")).toBe("carol");
@@ -613,6 +613,47 @@ describe("slugs component — letters that compose only after lowercasing", () =
     expect(await slugs.slugForResource(runner, "carol")).toBe(composed);
     expect(await slugs.redirectFor(runner, upper)).toBeNull();
     expect(await slugs.resolve(runner, composed)).toBe("carol");
+  });
+
+  test("reserving the composed spelling after renaming an old row away removes its redirect", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    await t.mutation(internal.mutations.insertRaw, {
+      scope,
+      slug: decomposed,
+      resourceRef: "carol",
+    });
+    expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
+    // The redirect is stored under the NFC form, like a new row.
+    const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[composed, "carol-2"]]);
+
+    // Another resource takes the free name with the one-character spelling.
+    expect(await slugs.reserve(runner, composed, "dave")).toEqual({ ok: true });
+    expect(await slugs.resolve(runner, upper)).toBe("dave");
+    // No redirect starts at a live slug.
+    expect(await slugs.redirectFor(runner, upper)).toBeNull();
+  });
+
+  test("renaming an old row drops a redirect an earlier version stored under its old form", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    await t.mutation(internal.mutations.insertRaw, { scope, slug: decomposed, resourceRef: "carol" });
+    await t.mutation(internal.mutations.insertRedirectRaw, { scope, fromSlug: decomposed, toSlug: "stale" });
+    expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
+    const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[composed, "carol-2"]]);
+  });
+
+  test("renaming an old row whose NFC form another row holds keeps the redirect off that live slug", async () => {
+    const t = setup();
+    const { runner, slugs } = client(t);
+    await t.mutation(internal.mutations.insertRaw, { scope, slug: decomposed, resourceRef: "carol" });
+    await t.mutation(internal.mutations.insertRaw, { scope, slug: composed, resourceRef: "dave" });
+    expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
+    const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[decomposed, "carol-2"]]);
+    expect(await slugs.resolve(runner, composed)).toBe("dave");
   });
 
   test("release with the old input removes the old row and its redirects", async () => {

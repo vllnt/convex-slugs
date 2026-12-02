@@ -32,6 +32,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Docs: in `docs/API.md`, the step that settles a `normalizeStoredSlugs` conflict by renaming now
   ends with running `normalizeStoredSlugs` again, which deletes the leftover redirect from the old
   name.
+- Renaming an old-form row away now records its redirect under the new form. Before, the redirect
+  kept the old form, so when another resource then reserved the name as `"ẖ"`, `reserve` did not
+  find it: `redirectFor("H̱")` still sent visitors to the renamed resource while `resolve("H̱")`
+  returned the new holder. A redirect left under the old form of that name is dropped too. When
+  another resource already holds the new form, the redirect keeps the old form, as before.
 
 ### Changed
 
