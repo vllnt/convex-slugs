@@ -169,6 +169,8 @@ export const release = mutation({
  * existing redirects that pointed at `fromSlug` are repointed to `toSlug` (so a
  * chain A→B→C collapses to A→C), and a single redirect row per `(scope,
  * fromSlug)` is upserted (patched if present, else inserted) to bound growth.
+ * The redirect is keyed by the NFC form of `fromSlug`, also for a row 0.2.0
+ * stored in the old form, unless another row holds that NFC form.
  *
  * Any redirect leaving `toSlug` is removed (it is a live name again), so no
  * redirect ever starts at a live slug.
@@ -229,13 +231,24 @@ export const rename = mutation({
     }
 
     // Moving a 0.2.0 row to its NFC form keeps the same name: no redirect.
-    if (storedSlug(fromSlug) === toSlug) {
+    const nfcFrom = storedSlug(fromSlug);
+    if (nfcFrom === toSlug) {
       return { ok: true };
+    }
+    // Store the redirect under the NFC form, like every new row, so a later
+    // `reserve` of the name in any spelling deletes it, and drop one left under
+    // a 0.2.0 row's old form. If another row already holds the NFC form (a
+    // 0.2.0 row and a newer one can coexist), keep the old form so no redirect
+    // starts at a live slug.
+    let redirectFrom = fromSlug;
+    if (nfcFrom !== fromSlug && (await findSlug(ctx, args.scope, nfcFrom)) === null) {
+      redirectFrom = nfcFrom;
+      await deleteRedirects(ctx, args.scope, "fromSlug", [fromSlug]);
     }
     const existing = await ctx.db
       .query("redirects")
       .withIndex("by_scope_from", (q) =>
-        q.eq("scope", args.scope).eq("fromSlug", fromSlug),
+        q.eq("scope", args.scope).eq("fromSlug", redirectFrom),
       )
       .first();
     if (existing !== null) {
@@ -243,7 +256,7 @@ export const rename = mutation({
     } else {
       await ctx.db.insert("redirects", {
         scope: args.scope,
-        fromSlug,
+        fromSlug: redirectFrom,
         toSlug,
       });
     }

@@ -274,7 +274,8 @@ the component runs.
   stored as `"h"` + U+0331 instead of `"ẖ"`. Those rows keep working: every
   lookup tries the key 0.2.0 used first, then the stored form, so the input
   that reserved such a row still resolves, renames and releases it. Renaming or
-  re-reserving it stores the new form. Until then, neither the old form that
+  re-reserving it stores the new form; renaming it away also records the
+  redirect from the new form, so whoever reserves the name next removes it. Until then, neither the old form that
   `slugForResource` returns nor `"ẖ"` typed as one character matches the row,
   so another resource can reserve that spelling. To move every such row to the
   new form, run the fix-up once after upgrading:

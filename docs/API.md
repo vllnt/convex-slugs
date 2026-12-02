@@ -287,6 +287,10 @@ component looks that key up first and then its NFC form, and stores the NFC
 form. Versions up to 0.2.0 stored the key without the last NFC step, so rows
 they wrote for such letters keep resolving, renaming and releasing with the
 same input as before; renaming or re-reserving one stores the NFC form.
+Renaming one away records its redirect under the NFC form too (and drops one
+left under the old form), so a later `reserve` of the name in any spelling
+removes it. Only when another row already holds the NFC form does the redirect
+stay under the old form, so it never starts at a live slug.
 
 To move all such rows at once, run the internal fix-up mutation once after
 upgrading (the component name is the one you mounted, `slugs` by default):
