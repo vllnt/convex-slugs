@@ -91,7 +91,9 @@ a redirect `fromSlug` -> `toSlug`. Only `toSlug` is validated against the
 options. Checks, in order:
 
 1. `toSlug` fails the options: `SLUG_INVALID` or `SLUG_RESERVED` (client).
-2. `fromSlug === toSlug` after normalization: `SLUG_TAKEN`, before any read.
+2. `fromSlug` and `toSlug` are the same once trimmed and case-folded (before
+   the final NFC step): `SLUG_TAKEN`, before any read. Renaming a 0.2.0 row
+   reserved as `"H̱"` to `"ẖ"` is not caught here; it moves the row to the NFC form.
 3. `toSlug` outside the length bounds or over 1024 UTF-16 code units:
    `SLUG_INVALID` (component).
 4. `fromSlug` not held: `SLUG_NOT_FOUND`.
@@ -233,7 +235,7 @@ the mounted component, the same shape as `SlugsComponent`.
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SLUG_INVALID`   | After normalization the slug is empty, outside `minLength`..`maxLength`, fails `pattern`, or is over 1024 UTF-16 code units (component cap) |
 | `SLUG_RESERVED`  | The normalized slug is in the normalized `reservedWords`                                                                                    |
-| `SLUG_TAKEN`     | The slug is held in the scope, or `rename` got `fromSlug === toSlug` after normalization                                                    |
+| `SLUG_TAKEN`     | The slug is held in the scope, or `rename` got the same `fromSlug` and `toSlug` once trimmed and case-folded (before the final NFC step)     |
 | `SLUG_NOT_FOUND` | `rename` got a `fromSlug` that is not held in the scope                                                                                     |
 
 Causes and fixes are in the README's

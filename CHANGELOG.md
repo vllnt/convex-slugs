@@ -15,13 +15,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   form, rolling back to 0.2.0 makes them miss for input that lowercases into the old form (`"H̱"`);
   the one-character spelling (`"ẖ"`) still matches.
 - New internal mutation `normalizeStoredSlugs` moves those old rows to the new form in one run
-  (`npx convex run --component slugs mutations:normalizeStoredSlugs '{}'`). It leaves and reports a
+  (`npx convex run --component slugs mutations:normalizeStoredSlugs '{}'`). Its optional `batch`
+  (rows per page, default 100) must be an integer from 1 to 500, or it throws `INVALID_ARGUMENT`.
+  It leaves and reports a
   row whose new form another resource already holds, with both resources and both forms, in its
   result and in the deployment logs. A redirect from an old name whose new form is a live slug is
   deleted, as `reserve` does, so links to that name now reach the live slug instead of
   redirecting. Run it once after upgrading: until then a row stored by 0.2.0 is found only by the
   input that reserved it (not by `"ẖ"` or by the value `slugForResource` returns), so another
-  resource can reserve that look-alike.
+  resource can reserve that look-alike, and a redirect 0.2.0 stored from the old form is not
+  deleted when the name is reserved or renamed onto as `"ẖ"` (one character), so
+  `redirectFor("H̱")` can still return it.
 - Renaming an old-form row to its new form no longer records a redirect to itself.
 - Length, pattern and reserved-word checks in `reserve` and `rename` see the composed form. For
   these letters the slug can be shorter than the input: with `minLength: 2`, `"H̱"` (2 characters
