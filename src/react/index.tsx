@@ -7,8 +7,8 @@
  * backend-only consumer pulls none of this code.
  */
 
-import type { FunctionReference } from "convex/server";
 import { useQuery } from "convex/react";
+import type { FunctionReference } from "convex/server";
 
 /**
  * Args accepted by the slug-resolving hooks: a slug plus an optional scope.
@@ -16,8 +16,8 @@ import { useQuery } from "convex/react";
  * `DefaultFunctionArgs` index-signature constraint on {@link ResolveRef}.
  */
 type ResolveArgs = {
-  slug: string;
   scope?: string;
+  slug: string;
 };
 
 /**
@@ -29,17 +29,20 @@ type ResolveRef = FunctionReference<
   "query",
   "public",
   ResolveArgs,
-  string | null
+  null | string
 >;
 
 /** Live handle-availability state for {@link useSlugAvailable}. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface SlugAvailability {
   /** `true` when the slug is free, `false` when taken, `undefined` while loading. */
+  // eslint-disable-next-line no-restricted-syntax -- published SlugAvailability field; making available optional would change the type
   available: boolean | undefined;
   /** The `resourceRef` holding the slug, or `null` when free / still loading. */
-  resourceRef: string | null;
+  resourceRef: null | string;
 }
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /**
  * Reactive handle-availability check — live "is this slug free?" UX. Wraps the
  * host's re-exported `resolve` query: a slug is available exactly when `resolve`
@@ -58,10 +61,12 @@ export function useSlugAvailable(
   const result = useQuery(resolveRef, args);
   return {
     available: result === undefined ? undefined : result === null,
+    // eslint-disable-next-line unicorn/no-null -- the published hook returns resourceRef null when the slug is free or loading
     resourceRef: result ?? null,
   };
 }
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /**
  * Reactive slug resolution — the `resourceRef` currently holding `slug`, or
  * `null` when free. Wraps the host's re-exported `resolve` query.
@@ -74,6 +79,6 @@ export function useSlugAvailable(
 export function useResolve(
   resolveRef: ResolveRef,
   args: ResolveArgs,
-): string | null | undefined {
+): null | string | undefined {
   return useQuery(resolveRef, args);
 }

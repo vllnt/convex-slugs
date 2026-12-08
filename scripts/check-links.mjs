@@ -3,6 +3,7 @@
 // npmjs.com answers 403 to scripted requests, so npm package links are checked
 // with `npm view <name> name` instead.
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 
@@ -29,7 +30,7 @@ async function status(url) {
     return name.trim() === npm ? "200 (npm view)" : "missing on npm";
   }
   try {
-    const response = await fetch(url, {
+    const response = await globalThis.fetch(url, {
       headers: { "user-agent": "docs-link-check" },
       redirect: "follow",
       signal: AbortSignal.timeout(20_000),
@@ -44,10 +45,10 @@ const results = await Promise.all(
   urls.map(async (url) => ({ status: await status(url), url })),
 );
 results.forEach((result) => {
-  console.log(`${result.status.padEnd(16)} ${result.url}`);
+  console.info(`${result.status.padEnd(16)} ${result.url}`);
 });
 const failed = results.filter((result) => !result.status.startsWith("200"));
-console.log(
+console.info(
   `${String(results.length - failed.length)}/${String(results.length)} links answer 200`,
 );
 if (failed.length > 0) process.exitCode = 1;

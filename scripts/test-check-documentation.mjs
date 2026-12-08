@@ -32,7 +32,7 @@ const readme = (body) =>
   `# @vllnt/example\n\nIntro.\n\n## Related packages\n\n${body}\n\n## Contributing\n\nSee CONTRIBUTING.md.\n`;
 const metadata = { devDependencies: { "@vllnt/typescript": "3.0.0" } };
 
-test("an entry without a code relation and with an npm link fails", () => {
+void test("an entry without a code relation and with an npm link fails", () => {
   const old = readme(
     "- [`@vllnt/convex-tokens`](https://www.npmjs.com/package/@vllnt/convex-tokens) —\n  use it when the key must stay secret.",
   );
@@ -41,14 +41,14 @@ test("an entry without a code relation and with an npm link fails", () => {
   }, /@vllnt\/convex-tokens has no dependency or import/u);
 });
 
-test("'None.' passes", () => {
+void test("'None.' passes", () => {
   const none = readme(
     "None. This package has no dependency, shared test or example with another\npackage.",
   );
   checkRelatedPackages(none, metadata, []);
 });
 
-test("a dependency-backed entry linking its package page passes", () => {
+void test("a dependency-backed entry linking its package page passes", () => {
   const entry = readme(
     "- [`@vllnt/convex-tokens`](https://oss.vllnt.com/packages/convex-tokens) — signs the share links this package resolves.",
   );
@@ -59,7 +59,7 @@ test("a dependency-backed entry linking its package page passes", () => {
   );
 });
 
-test("an entry imported by the example passes", () => {
+void test("an entry imported by the example passes", () => {
   const entry = readme(
     "- [`@vllnt/convex-tokens`](https://oss.vllnt.com/packages/convex-tokens) — the example uses both.",
   );
@@ -68,7 +68,7 @@ test("an entry imported by the example passes", () => {
   ]);
 });
 
-test("a related package must link its package page", () => {
+void test("a related package must link its package page", () => {
   const entry = readme(
     "- [`@vllnt/convex-tokens`](https://www.npmjs.com/package/@vllnt/convex-tokens) — real dependency.",
   );
@@ -81,13 +81,13 @@ test("a related package must link its package page", () => {
   }, /link @vllnt\/convex-tokens to https:\/\/oss\.vllnt\.com\/packages\/convex-tokens/u);
 });
 
-test("a README without the section fails", () => {
+void test("a README without the section fails", () => {
   assert.throws(() => {
     checkRelatedPackages("# x\n\n## Contributing\n", metadata, []);
   }, /no section Related packages/u);
 });
 
-test("an empty code block does not hide the next heading", () => {
+void test("an empty code block does not hide the next heading", () => {
   const text = "# x\n\n```\n```\n## Related packages\n\nNone.\n";
   assert.deepEqual(
     sections(text).map((part) => part.name),
@@ -96,7 +96,7 @@ test("an empty code block does not hide the next heading", () => {
   checkRelatedPackages(text, metadata, []);
 });
 
-test("a code block holding one empty line ends at its fence", () => {
+void test("a code block holding one empty line ends at its fence", () => {
   const text = "# x\n\n```\n\n```\n## Related packages\n\nNone.\n";
   assert.deepEqual(
     sections(text).map((part) => part.name),
@@ -104,7 +104,7 @@ test("a code block holding one empty line ends at its fence", () => {
   );
 });
 
-test("a heading inside a code block is not a section", () => {
+void test("a heading inside a code block is not a section", () => {
   const text = "# x\n\n```md\n## Related packages\n```\n";
   assert.throws(() => {
     checkRelatedPackages(text, metadata, []);
@@ -115,7 +115,7 @@ test("a heading inside a code block is not a section", () => {
  * A copy of this repository's shipped docs with `edit` applied to one file.
  * @param {string} file @param {(text: string) => string} edit
  */
-function docsWith(file, edit) {
+function documentationWith(file, edit) {
   const copy = mkdtempSync(join(scratch, "copy-"));
   ["README.md", "llms.txt", "CHANGELOG.md", "LICENSE", "package.json"].forEach(
     (name) => {
@@ -135,14 +135,14 @@ function docsWith(file, edit) {
 
 /** @param {string} file @param {(text: string) => string} edit @param {RegExp} message */
 const failsWith = (file, edit, message) => {
-  assert.throws(() => checkSources(docsWith(file, edit)), message);
+  assert.throws(() => checkSources(documentationWith(file, edit)), message);
 };
 
-test("this repository's docs pass", () => {
+void test("this repository's docs pass", () => {
   checkSources(root);
 });
 
-test("a missing section fails", () => {
+void test("a missing section fails", () => {
   failsWith(
     "README.md",
     (text) => text.replace("\n## Common tasks\n", "\nCommon tasks\n"),
@@ -150,7 +150,7 @@ test("a missing section fails", () => {
   );
 });
 
-test("sections in the wrong order fail", () => {
+void test("sections in the wrong order fail", () => {
   failsWith(
     "README.md",
     (text) =>
@@ -162,7 +162,7 @@ test("sections in the wrong order fail", () => {
   );
 });
 
-test("a code block without a language fails", () => {
+void test("a code block without a language fails", () => {
   failsWith(
     "README.md",
     (text) => text.replace("```bash\n", "```\n"),
@@ -170,7 +170,7 @@ test("a code block without a language fails", () => {
   );
 });
 
-test("an untagged block in docs/API.md fails too", () => {
+void test("an untagged block in docs/API.md fails too", () => {
   failsWith(
     "docs/API.md",
     (text) => text.replace("```ts\n", "```\n"),
@@ -178,7 +178,7 @@ test("an untagged block in docs/API.md fails too", () => {
   );
 });
 
-test("a README example with a gap marker fails", () => {
+void test("a README example with a gap marker fails", () => {
   failsWith(
     "README.md",
     (text) =>
@@ -190,7 +190,7 @@ test("a README example with a gap marker fails", () => {
   );
 });
 
-test("a different footer fails", () => {
+void test("a different footer fails", () => {
   failsWith(
     "README.md",
     (text) => text.replace("Built by [bntvllnt]", "Made by [bntvllnt]"),
@@ -198,7 +198,7 @@ test("a different footer fails", () => {
   );
 });
 
-test("a changed Links block fails", () => {
+void test("a changed Links block fails", () => {
   failsWith(
     "README.md",
     (text) =>
@@ -207,7 +207,7 @@ test("a changed Links block fails", () => {
   );
 });
 
-test("llms.txt without the Ecosystem block at the end fails", () => {
+void test("llms.txt without the Ecosystem block at the end fails", () => {
   failsWith(
     "llms.txt",
     (text) => `${text}\n## Extra\n\n- [More](https://oss.vllnt.com)\n`,
@@ -215,7 +215,7 @@ test("llms.txt without the Ecosystem block at the end fails", () => {
   );
 });
 
-test("an install command below line 40 fails", () => {
+void test("an install command below line 40 fails", () => {
   failsWith(
     "README.md",
     (text) =>
@@ -227,7 +227,7 @@ test("an install command below line 40 fails", () => {
   );
 });
 
-test("a link to a missing anchor fails", () => {
+void test("a link to a missing anchor fails", () => {
   failsWith(
     "README.md",
     (text) =>
@@ -236,7 +236,7 @@ test("a link to a missing anchor fails", () => {
   );
 });
 
-test("a reason code missing from the errors table fails", () => {
+void test("a reason code missing from the errors table fails", () => {
   failsWith(
     "README.md",
     (text) => text.replace("| `SLUG_NOT_FOUND` |", "| `SLUG_MISSING` |"),
@@ -244,7 +244,7 @@ test("a reason code missing from the errors table fails", () => {
   );
 });
 
-test("a description that differs from package.json fails", () => {
+void test("a description that differs from package.json fails", () => {
   failsWith(
     "package.json",
     (text) =>
@@ -255,10 +255,10 @@ test("a description that differs from package.json fails", () => {
 
 /**
  * An installed fixture package whose main entry exports `documented` and
- * `extra`; `extraDoc` is the TSDoc written above `extra`.
- * @param {string} extraDoc
+ * `extra`; `extraDocument` is the TSDoc written above `extra`.
+ * @param {string} extraDocument
  */
-function fixturePackage(extraDoc) {
+function fixturePackage(extraDocument) {
   const consumer = mkdtempSync(join(scratch, "consumer-"));
   const installed = join(consumer, "node_modules", "@vllnt", "example");
   mkdirSync(installed, { recursive: true });
@@ -272,7 +272,7 @@ function fixturePackage(extraDoc) {
     [
       "/**\n * Documented.\n * @see https://oss.vllnt.com/packages/example\n */",
       "export declare function documented(): void;",
-      extraDoc,
+      extraDocument,
       "export declare function extra(): void;",
     ].join("\n"),
   );
@@ -285,12 +285,12 @@ const bothDocumented = {
     "| [`documented`](docs/API.md#documented) |\n| [`extra`](docs/API.md#extra) |",
 };
 
-test("every export documented passes", () => {
+void test("every export documented passes", () => {
   const { consumer, manifest } = fixturePackage("/** Extra. */");
   checkApi(consumer, manifest, bothDocumented);
 });
 
-test("an export missing from the README API table fails", () => {
+void test("an export missing from the README API table fails", () => {
   const { consumer, manifest } = fixturePackage("/** Extra. */");
   assert.throws(() => {
     checkApi(consumer, manifest, {
@@ -300,7 +300,7 @@ test("an export missing from the README API table fails", () => {
   }, /README API table lacks extra/u);
 });
 
-test("an export without a docs/API.md heading fails", () => {
+void test("an export without a docs/API.md heading fails", () => {
   const { consumer, manifest } = fixturePackage("/** Extra. */");
   assert.throws(() => {
     checkApi(consumer, manifest, {
@@ -310,14 +310,14 @@ test("an export without a docs/API.md heading fails", () => {
   }, /docs\/API\.md lacks a extra heading/u);
 });
 
-test("an export without a TSDoc summary fails", () => {
+void test("an export without a TSDoc summary fails", () => {
   const { consumer, manifest } = fixturePackage("");
   assert.throws(() => {
     checkApi(consumer, manifest, bothDocumented);
   }, /extra has no TSDoc summary/u);
 });
 
-test("the retired vllnt domain fails", () => {
+void test("the retired vllnt domain fails", () => {
   const file = join(mkdtempSync(join(scratch, "domain-")), "README.md");
   writeFileSync(file, `See https://${["vllnt", "ai"].join(".")}/docs.\n`);
   assert.throws(() => {

@@ -5,10 +5,10 @@ export const COMPONENT_NAME = "slugs";
 /** Default namespace when the host does not scope a slug. */
 export const DEFAULT_SCOPE = "global";
 
-/** Default minimum slug length (after normalization). */
+/** Default lower bound on slug length (after normalization). */
 export const DEFAULT_MIN_LENGTH = 1;
 
-/** Default maximum slug length (after normalization). */
+/** Default upper bound on slug length (after normalization). */
 export const DEFAULT_MAX_LENGTH = 256;
 
 /** Opaque host-supplied resource reference. Never assume its shape or source. */
@@ -16,25 +16,22 @@ export type ResourceRef = string;
 
 /** Stable code-tag for a rejected slug write. */
 export type SlugReason =
-  | "SLUG_TAKEN"
-  | "SLUG_NOT_FOUND"
-  | "SLUG_INVALID"
-  | "SLUG_RESERVED";
+  "SLUG_INVALID" | "SLUG_NOT_FOUND" | "SLUG_RESERVED" | "SLUG_TAKEN";
 
 /**
  * Resolved validation config (no optionals) — what {@link validateSlug} checks
  * a normalized slug against.
  */
-export interface SlugConstraints {
-  minLength: number;
+export type SlugConstraints = {
   maxLength: number;
+  minLength: number;
   pattern?: RegExp | undefined;
-  reservedWords: ReadonlyArray<string>;
-}
+  reservedWords: readonly string[];
+};
 
 /**
  * The lookup key the client sends: NFC, then `trim()`, then lowercase when
- * `foldCase` is `true`. Versions up to 0.2.0 stored this key as is. It is not
+ * `foldCase` is `true`. Versions up to 0.2.0 stored this key as is. The key is not
  * always NFC: lowercasing can make a sequence that NFC composes further
  * ("H" + U+0331 becomes "h" + U+0331, whose NFC form is U+1E96). The component
  * looks the key up as sent first, so rows stored that way keep matching, and
@@ -73,7 +70,7 @@ export function lookupKeys(key: string): string[] {
 }
 
 /**
- * Normalize a slug to the form it is validated and stored in: {@link slugKey},
+ * Normalize a slug to the form validated and stored: {@link slugKey},
  * then NFC again. `foldCase` lowercases (the default — handles are
  * case-insensitive); when false the raw case is preserved.
  *
@@ -86,8 +83,8 @@ export function normalizeSlug(slug: string, foldCase: boolean): string {
 }
 
 /**
- * Validate an already-normalized slug against {@link SlugConstraints}. Returns a
- * {@link SlugReason} when the slug is rejected, or `null` when it is acceptable.
+ * Check an already-normalized slug against {@link SlugConstraints}. Returns a
+ * {@link SlugReason} when the slug is rejected, or `undefined` when acceptable.
  *
  * Order: empty/length first (`SLUG_INVALID`), then charset (`SLUG_INVALID`),
  * then reserved words (`SLUG_RESERVED`). Reserved-word matching is exact on the
@@ -95,9 +92,12 @@ export function normalizeSlug(slug: string, foldCase: boolean): string {
  *
  * @param slug - The normalized slug (output of {@link normalizeSlug}).
  * @param c - Resolved validation constraints.
- * @returns A rejection reason, or `null` when valid.
+ * @returns A rejection reason, or `undefined` when valid.
  */
-export function validateSlug(slug: string, c: SlugConstraints): SlugReason | null {
+export function validateSlug(
+  slug: string,
+  c: SlugConstraints,
+): SlugReason | undefined {
   if (slug.length < Math.max(1, c.minLength)) {
     return "SLUG_INVALID";
   }
@@ -115,5 +115,5 @@ export function validateSlug(slug: string, c: SlugConstraints): SlugReason | nul
   if (c.reservedWords.includes(slug)) {
     return "SLUG_RESERVED";
   }
-  return null;
+  return undefined;
 }

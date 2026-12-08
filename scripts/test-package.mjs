@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   existsSync,
   mkdtempSync,
@@ -80,7 +81,7 @@ try {
     throw new Error(
       `temp project runs pnpm ${pnpmVersion}, not ${metadata.packageManager}`,
     );
-  console.log(`OK    temp project runs pnpm ${pnpmVersion}`);
+  console.info(`OK    temp project runs pnpm ${pnpmVersion}`);
   // pnpm 11 reads the build-script policy from the workspace file, pnpm 10 from package.json.
   // No lockfile here, and the temp project sits outside the repo: copy the root release-age
   // rule so floating transitive deps follow the same 7-day gate.
@@ -107,12 +108,12 @@ try {
   const missing = REQUIRED.filter((file) => !existsSync(join(installed, file)));
   if (missing.length > 0)
     throw new Error(`package contents: missing [${missing.join(", ")}]`);
-  console.log(`OK    ${REQUIRED.length} required files in the package`);
+  console.info(`OK    ${REQUIRED.length} required files in the package`);
 
   // Docs contract on what consumers receive, then the README examples
   // type-checked against the built package in a stub Convex host.
   const examples = checkDocumentation(installed, temporary);
-  console.log("OK    documentation contract on the installed package");
+  console.info("OK    documentation contract on the installed package");
   const hostFiles = writeHost(
     temporary,
     convexHost(installed, examples),
@@ -135,7 +136,7 @@ try {
     "vite/client,node",
     ...hostFiles,
   ]);
-  console.log(`OK    ${String(examples.length)} README examples type-check`);
+  console.info(`OK    ${String(examples.length)} README examples type-check`);
   // The README's own vitest.config.mts runs its test example.
   run("pnpm", ["exec", "vitest", "run"]);
 

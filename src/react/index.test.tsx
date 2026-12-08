@@ -7,9 +7,10 @@
  * DOM is needed; the global vitest env stays edge-runtime for the backend suite.
  */
 
-import type { FunctionReference } from "convex/server";
-import { useQuery } from "convex/react";
 import { createElement } from "react";
+
+import { useQuery } from "convex/react";
+import type { FunctionReference } from "convex/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,12 +22,14 @@ vi.mock("convex/react", () => ({
 
 const mockedUseQuery = vi.mocked(useQuery);
 
+// eslint-disable-next-line unicorn/no-null -- the resolve query returns null for a free slug, so the mocked useQuery must too
+const FREE = null;
+
 /** Renders `hook` once inside a React component and returns its value. */
 function renderHook<T>(hook: () => T): { result: { current: T } } {
   const rendered: { result?: { current: T } } = {};
-  function Probe(): null {
+  function Probe(): undefined {
     rendered.result = { current: hook() };
-    return null;
   }
   renderToStaticMarkup(createElement(Probe));
   if (rendered.result === undefined) throw new Error("the hook did not run");
@@ -34,12 +37,12 @@ function renderHook<T>(hook: () => T): { result: { current: T } } {
 }
 
 // A stand-in for the host's re-exported `resolve` query reference. The hooks
-// only forward it to `useQuery`, so an opaque cast is sufficient for the test.
+// forward it to `useQuery` and nothing else, so an opaque cast is enough here.
 const resolveRef = "resolveRef" as unknown as FunctionReference<
   "query",
   "public",
-  { slug: string; scope?: string },
-  string | null
+  { scope?: string; slug: string },
+  null | string
 >;
 
 beforeEach(() => {
@@ -49,7 +52,7 @@ beforeEach(() => {
 describe("useResolve", () => {
   it("forwards (ref, args) to useQuery and returns the held resourceRef", () => {
     mockedUseQuery.mockReturnValue("user_1");
-    const args = { slug: "my-handle", scope: "users" };
+    const args = { scope: "users", slug: "my-handle" };
 
     const { result } = renderHook(() => useResolve(resolveRef, args));
 
@@ -58,7 +61,7 @@ describe("useResolve", () => {
   });
 
   it("returns undefined while the query is loading", () => {
-    mockedUseQuery.mockReturnValue(undefined);
+    // After mockReset, useQuery returns undefined: the loading state.
 
     const { result } = renderHook(() =>
       useResolve(resolveRef, { slug: "loading" }),
@@ -68,7 +71,7 @@ describe("useResolve", () => {
   });
 
   it("returns null when the slug is free", () => {
-    mockedUseQuery.mockReturnValue(null);
+    mockedUseQuery.mockReturnValue(FREE);
 
     const { result } = renderHook(() =>
       useResolve(resolveRef, { slug: "free" }),
@@ -80,8 +83,8 @@ describe("useResolve", () => {
 
 describe("useSlugAvailable", () => {
   it("forwards (ref, args) to useQuery", () => {
-    mockedUseQuery.mockReturnValue(null);
-    const args = { slug: "candidate", scope: "users" };
+    mockedUseQuery.mockReturnValue(FREE);
+    const args = { scope: "users", slug: "candidate" };
 
     renderHook(() => useSlugAvailable(resolveRef, args));
 
@@ -89,7 +92,7 @@ describe("useSlugAvailable", () => {
   });
 
   it("loading: useQuery undefined -> available undefined, resourceRef null", () => {
-    mockedUseQuery.mockReturnValue(undefined);
+    // After mockReset, useQuery returns undefined: the loading state.
 
     const { result } = renderHook(() =>
       useSlugAvailable(resolveRef, { slug: "loading" }),
@@ -100,7 +103,7 @@ describe("useSlugAvailable", () => {
   });
 
   it("free: useQuery null -> available true, resourceRef null", () => {
-    mockedUseQuery.mockReturnValue(null);
+    mockedUseQuery.mockReturnValue(FREE);
 
     const { result } = renderHook(() =>
       useSlugAvailable(resolveRef, { slug: "free" }),

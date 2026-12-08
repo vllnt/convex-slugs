@@ -1,10 +1,11 @@
-import { ConvexError } from "convex/values";
 import type {
   FunctionArgs,
   FunctionReference,
   FunctionReturnType,
 } from "convex/server";
-import type { SlugsOptions, SlugWriteResult } from "./types.js";
+import { ConvexError } from "convex/values";
+
+import type { SlugConstraints } from "../shared.js";
 import {
   DEFAULT_MAX_LENGTH,
   DEFAULT_MIN_LENGTH,
@@ -13,26 +14,23 @@ import {
   slugKey,
   validateSlug,
 } from "../shared.js";
-import type { SlugConstraints } from "../shared.js";
+
+import type { SlugsOptions, SlugWriteResult } from "./types.js";
 
 /** Numeric length backstop forwarded to the component on each write. */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface LengthBounds {
-  minLength: number;
   maxLength: number;
+  minLength: number;
 }
 
 /**
  * The slug component's function references, as exposed on the host via
  * `components.slugs`.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 export interface SlugsComponent {
   mutations: {
-    reserve: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; slug: string; resourceRef: string; bounds: LengthBounds },
-      SlugWriteResult
-    >;
     release: FunctionReference<
       "mutation",
       "internal",
@@ -42,40 +40,55 @@ export interface SlugsComponent {
     rename: FunctionReference<
       "mutation",
       "internal",
-      { scope: string; fromSlug: string; toSlug: string; bounds: LengthBounds },
+      { bounds: LengthBounds; fromSlug: string; scope: string; toSlug: string },
+      SlugWriteResult
+    >;
+    reserve: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        bounds: LengthBounds;
+        resourceRef: string;
+        scope: string;
+        slug: string;
+      },
       SlugWriteResult
     >;
   };
   queries: {
-    resolve: FunctionReference<
-      "query",
-      "internal",
-      { scope: string; slug: string },
-      string | null
-    >;
     redirectFor: FunctionReference<
       "query",
       "internal",
       { scope: string; slug: string },
-      string | null
+      null | string
+    >;
+    resolve: FunctionReference<
+      "query",
+      "internal",
+      { scope: string; slug: string },
+      null | string
     >;
     slugForResource: FunctionReference<
       "query",
       "internal",
-      { scope: string; resourceRef: string },
-      string | null
+      { resourceRef: string; scope: string },
+      null | string
     >;
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface RunQueryCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name ships in dist/client/index.d.ts; this change renames nothing there
   runQuery<Q extends FunctionReference<"query", "internal">>(
     reference: Q,
     args: FunctionArgs<Q>,
   ): Promise<FunctionReturnType<Q>>;
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 interface RunMutationCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name ships in dist/client/index.d.ts; this change renames nothing there
   runMutation<M extends FunctionReference<"mutation", "internal">>(
     reference: M,
     args: FunctionArgs<M>,
@@ -125,8 +138,8 @@ export class Slugs {
       });
     }
     this.constraints = {
-      minLength,
       maxLength,
+      minLength,
       pattern: options.pattern,
       // Match reserved words on the same normalized form as slugs.
       reservedWords: (options.reservedWords ?? []).map((w) => this.norm(w)),
@@ -149,8 +162,8 @@ export class Slugs {
 
   private get bounds(): LengthBounds {
     return {
-      minLength: this.constraints.minLength,
       maxLength: this.constraints.maxLength,
+      minLength: this.constraints.minLength,
     };
   }
 
@@ -164,6 +177,7 @@ export class Slugs {
    * @param resourceRef - Opaque host reference that will hold the slug.
    * @param scope - Namespace; defaults to `defaultScope`.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   reserve(
     ctx: RunMutationCtx,
     slug: string,
@@ -171,14 +185,14 @@ export class Slugs {
     scope?: string,
   ): Promise<SlugWriteResult> {
     const reason = validateSlug(this.norm(slug), this.constraints);
-    if (reason !== null) {
+    if (reason !== undefined) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.reserve, {
+      bounds: this.bounds,
+      resourceRef,
       scope: this.scopeOf(scope),
       slug: this.key(slug),
-      resourceRef,
-      bounds: this.bounds,
     });
   }
 
@@ -197,6 +211,7 @@ export class Slugs {
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
   /**
    * Rename `fromSlug` to `toSlug`, recording a redirect. The `toSlug` is
    * validated; an invalid target short-circuits to `{ ok: false, reason }`.
@@ -208,6 +223,7 @@ export class Slugs {
    * @param toSlug - The new slug; validated like `reserve`.
    * @param scope - Namespace; defaults to `defaultScope`.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   rename(
     ctx: RunMutationCtx,
     fromSlug: string,
@@ -215,14 +231,14 @@ export class Slugs {
     scope?: string,
   ): Promise<SlugWriteResult> {
     const reason = validateSlug(this.norm(toSlug), this.constraints);
-    if (reason !== null) {
+    if (reason !== undefined) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.rename, {
-      scope: this.scopeOf(scope),
-      fromSlug: this.key(fromSlug),
-      toSlug: this.key(toSlug),
       bounds: this.bounds,
+      fromSlug: this.key(fromSlug),
+      scope: this.scopeOf(scope),
+      toSlug: this.key(toSlug),
     });
   }
 
@@ -233,7 +249,11 @@ export class Slugs {
    * @param slug - Raw slug; normalized before lookup.
    * @param scope - Namespace; defaults to `defaultScope`.
    */
-  resolve(ctx: RunQueryCtx, slug: string, scope?: string): Promise<string | null> {
+  resolve(
+    ctx: RunQueryCtx,
+    slug: string,
+    scope?: string,
+  ): Promise<null | string> {
     return ctx.runQuery(this.component.queries.resolve, {
       scope: this.scopeOf(scope),
       slug: this.key(slug),
@@ -252,13 +272,14 @@ export class Slugs {
     ctx: RunQueryCtx,
     slug: string,
     scope?: string,
-  ): Promise<string | null> {
+  ): Promise<null | string> {
     return ctx.runQuery(this.component.queries.redirectFor, {
       scope: this.scopeOf(scope),
       slug: this.key(slug),
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
   /**
    * The slug currently held by `resourceRef`, or `null`.
    *
@@ -270,12 +291,12 @@ export class Slugs {
     ctx: RunQueryCtx,
     resourceRef: string,
     scope?: string,
-  ): Promise<string | null> {
+  ): Promise<null | string> {
     return ctx.runQuery(this.component.queries.slugForResource, {
-      scope: this.scopeOf(scope),
       resourceRef,
+      scope: this.scopeOf(scope),
     });
   }
 }
 
-export type { SlugsOptions, SlugWriteResult };
+export { type SlugsOptions, type SlugWriteResult } from "./types.js";
