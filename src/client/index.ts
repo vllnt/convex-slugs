@@ -185,7 +185,7 @@ export class Slugs {
     scope?: string,
   ): Promise<SlugWriteResult> {
     const reason = validateSlug(this.norm(slug), this.constraints);
-    if (reason !== null) {
+    if (reason !== undefined) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.reserve, {
@@ -231,7 +231,7 @@ export class Slugs {
     scope?: string,
   ): Promise<SlugWriteResult> {
     const reason = validateSlug(this.norm(toSlug), this.constraints);
-    if (reason !== null) {
+    if (reason !== undefined) {
       return Promise.resolve({ ok: false, reason });
     }
     return ctx.runMutation(this.component.mutations.rename, {
@@ -299,5 +299,4 @@ export class Slugs {
   }
 }
 
-// eslint-disable-next-line unicorn/prefer-export-from -- the re-export form ships in dist/client/index.d.ts; this change keeps it
-export type { SlugsOptions, SlugWriteResult };
+export { type SlugsOptions, type SlugWriteResult } from "./types.js";
