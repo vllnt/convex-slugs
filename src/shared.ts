@@ -5,9 +5,11 @@ export const COMPONENT_NAME = "slugs";
 /** Default namespace when the host does not scope a slug. */
 export const DEFAULT_SCOPE = "global";
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /** Default minimum slug length (after normalization). */
 export const DEFAULT_MIN_LENGTH = 1;
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /** Default maximum slug length (after normalization). */
 export const DEFAULT_MAX_LENGTH = 256;
 
@@ -16,22 +18,22 @@ export type ResourceRef = string;
 
 /** Stable code-tag for a rejected slug write. */
 export type SlugReason =
-  | "SLUG_TAKEN"
-  | "SLUG_NOT_FOUND"
-  | "SLUG_INVALID"
-  | "SLUG_RESERVED";
+  "SLUG_INVALID" | "SLUG_NOT_FOUND" | "SLUG_RESERVED" | "SLUG_TAKEN";
 
 /**
  * Resolved validation config (no optionals) — what {@link validateSlug} checks
  * a normalized slug against.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the emitted .d.ts; changing it waits for the next major
 export interface SlugConstraints {
-  minLength: number;
   maxLength: number;
+  minLength: number;
   pattern?: RegExp | undefined;
+  // eslint-disable-next-line @typescript-eslint/array-type -- ReadonlyArray<string> ships in dist/shared.d.ts; this change keeps it
   reservedWords: ReadonlyArray<string>;
 }
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /**
  * The lookup key the client sends: NFC, then `trim()`, then lowercase when
  * `foldCase` is `true`. Versions up to 0.2.0 stored this key as is. It is not
@@ -72,6 +74,7 @@ export function lookupKeys(key: string): string[] {
   return stored === key ? [key] : [key, stored];
 }
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /**
  * Normalize a slug to the form it is validated and stored in: {@link slugKey},
  * then NFC again. `foldCase` lowercases (the default — handles are
@@ -85,6 +88,7 @@ export function normalizeSlug(slug: string, foldCase: boolean): string {
   return storedSlug(slugKey(slug, foldCase));
 }
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, whose text this change keeps as is
 /**
  * Validate an already-normalized slug against {@link SlugConstraints}. Returns a
  * {@link SlugReason} when the slug is rejected, or `null` when it is acceptable.
@@ -97,7 +101,10 @@ export function normalizeSlug(slug: string, foldCase: boolean): string {
  * @param c - Resolved validation constraints.
  * @returns A rejection reason, or `null` when valid.
  */
-export function validateSlug(slug: string, c: SlugConstraints): SlugReason | null {
+export function validateSlug(
+  slug: string,
+  c: SlugConstraints,
+): null | SlugReason {
   if (slug.length < Math.max(1, c.minLength)) {
     return "SLUG_INVALID";
   }
@@ -115,5 +122,6 @@ export function validateSlug(slug: string, c: SlugConstraints): SlugReason | nul
   if (c.reservedWords.includes(slug)) {
     return "SLUG_RESERVED";
   }
+  // eslint-disable-next-line unicorn/no-null -- validateSlug's null | SlugReason return type ships in dist/shared.d.ts; this change keeps it
   return null;
 }

@@ -1,9 +1,11 @@
 import { v } from "convex/values";
-import { internalQuery, query } from "./_generated/server.js";
+
 import { lookupKeys } from "../shared.js";
 
+import { internalQuery, query } from "./_generated/server.js";
+
 /**
- * Resolve `slug` to the `resourceRef` currently holding it within `scope`, or
+ * Resolve `slug` to the `resourceRef` that holds it within `scope`, or
  * `null`. Looks `slug` up as sent, then its NFC form (see `lookupKeys`). Uses
  * `.first()` so a stray duplicate row degrades to one answer instead of
  * throwing.
@@ -12,7 +14,6 @@ import { lookupKeys } from "../shared.js";
  */
 export const resolve = query({
   args: { scope: v.string(), slug: v.string() },
-  returns: v.union(v.null(), v.string()),
   handler: async (ctx, args) => {
     const rows = await Promise.all(
       lookupKeys(args.slug).map((key) =>
@@ -26,6 +27,7 @@ export const resolve = query({
     );
     return rows.find((row) => row !== null)?.resourceRef ?? null;
   },
+  returns: v.union(v.null(), v.string()),
 });
 
 /**
@@ -37,7 +39,6 @@ export const resolve = query({
  */
 export const redirectFor = query({
   args: { scope: v.string(), slug: v.string() },
-  returns: v.union(v.null(), v.string()),
   handler: async (ctx, args) => {
     const rows = await Promise.all(
       lookupKeys(args.slug).map((key) =>
@@ -51,18 +52,18 @@ export const redirectFor = query({
     );
     return rows.find((row) => row !== null)?.toSlug ?? null;
   },
+  returns: v.union(v.null(), v.string()),
 });
 
 /**
- * The slug currently held by `resourceRef` within `scope`. Assumes one slug per
+ * The slug held by `resourceRef` within `scope`. Assumes one slug per
  * `(scope, resourceRef)` (the host reserves at most one); returns the first if
  * the host violated that, or `null` when the resource holds none.
  *
  * @returns The held slug, or `null`.
  */
 export const slugForResource = query({
-  args: { scope: v.string(), resourceRef: v.string() },
-  returns: v.union(v.null(), v.string()),
+  args: { resourceRef: v.string(), scope: v.string() },
   handler: async (ctx, args) => {
     const row = await ctx.db
       .query("slugs")
@@ -72,6 +73,7 @@ export const slugForResource = query({
       .first();
     return row === null ? null : row.slug;
   },
+  returns: v.union(v.null(), v.string()),
 });
 
 /**
@@ -83,7 +85,6 @@ export const slugForResource = query({
  */
 export const countRedirects = internalQuery({
   args: { scope: v.string() },
-  returns: v.number(),
   handler: async (ctx, args) => {
     const rows = await ctx.db
       .query("redirects")
@@ -91,4 +92,5 @@ export const countRedirects = internalQuery({
       .collect();
     return rows.length;
   },
+  returns: v.number(),
 });

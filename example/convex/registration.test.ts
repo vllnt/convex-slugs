@@ -3,8 +3,9 @@ import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 
-import { api, components } from "./_generated/api";
 import { register } from "../../src/test";
+
+import { api, components } from "./_generated/api";
 
 /** A host app schema that shares nothing with the component's schema. */
 const hostSchema = defineSchema({
@@ -38,7 +39,11 @@ test("registration accepts unrelated host schemas and named mounts", async () =>
       "./component/schema.ts",
     ]),
   );
-  await Promise.all(functionModules.map(async ([, load]) => load()));
+  await Promise.all(
+    functionModules.map(async ([, load]) => {
+      await load();
+    }),
+  );
 });
 
 test("the mounted component serves calls next to host tables", async () => {
@@ -48,19 +53,20 @@ test("the mounted component serves calls next to host tables", async () => {
     await ctx.db.insert("unrelated", { label: "host row" });
   });
   expect(
-    await t.mutation(api.example.reserve, { slug: "Ada", resourceRef: "u1" }),
+    await t.mutation(api.mutations.reserve, { resourceRef: "u1", slug: "Ada" }),
   ).toEqual({ ok: true });
   const args = { scope: "global", slug: "ada" };
   expect(await t.query(components.slugs.queries.resolve, args)).toBe("u1");
   expect(
     await t.mutation(components.slugs.mutations.reserve, {
       ...args,
+      bounds: { maxLength: 64, minLength: 1 },
       resourceRef: "u2",
-      bounds: { minLength: 1, maxLength: 64 },
     }),
   ).toEqual({ ok: false, reason: "SLUG_TAKEN" });
-  const labels = await t.run(async (ctx) =>
-    (await ctx.db.query("unrelated").collect()).map((row) => row.label),
-  );
+  const labels = await t.run(async (ctx) => {
+    const unrelated = await ctx.db.query("unrelated").collect();
+    return unrelated.map((row) => row.label);
+  });
   expect(labels).toEqual(["host row"]);
 });

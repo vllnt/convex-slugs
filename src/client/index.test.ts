@@ -1,12 +1,14 @@
 import { ConvexError } from "convex/values";
 import { describe, expect, test, vi } from "vitest";
+
 import type { ComponentApi } from "../component/_generated/component.js";
-import { Slugs } from "./index.js";
-import type { SlugsComponent } from "./index.js";
 import { normalizeSlug } from "../shared.js";
 
+import type { SlugsComponent } from "./index.js";
+import { Slugs } from "./index.js";
+
 const component = {
-  mutations: { reserve: "reserve", release: "release", rename: "rename" },
+  mutations: { release: "release", rename: "rename", reserve: "reserve" },
   queries: {},
 } as unknown as SlugsComponent;
 
@@ -32,14 +34,15 @@ describe("Slugs client options", () => {
   test("a global or sticky pattern gives the same answer on every call", async () => {
     const c = ctx();
     const slugs = new Slugs(component, { pattern: /^[a-z]+$/g });
-    for (let i = 0; i < 3; i++) {
-      expect(await slugs.reserve(c, "abc", "r")).toEqual({ ok: true });
-    }
+    // A stateful regex would fail every other call; three calls show it.
+    expect(await slugs.reserve(c, "abc", "r")).toEqual({ ok: true });
+    expect(await slugs.reserve(c, "abc", "r")).toEqual({ ok: true });
+    expect(await slugs.reserve(c, "abc", "r")).toEqual({ ok: true });
   });
 
   test("length bounds are checked on the client before any mutation call", async () => {
     const c = ctx();
-    const slugs = new Slugs(component, { minLength: 3, maxLength: 4 });
+    const slugs = new Slugs(component, { maxLength: 4, minLength: 3 });
     expect(await slugs.reserve(c, "abcde", "r")).toEqual({
       ok: false,
       reason: "SLUG_INVALID",
@@ -73,10 +76,10 @@ describe("Slugs client options", () => {
     const slugs = new Slugs(component, { pattern: /^[a-z]+$/ });
     expect(await slugs.reserve(c, " ADA ", "r")).toEqual({ ok: true });
     expect(c.runMutation).toHaveBeenCalledWith("reserve", {
+      bounds: { maxLength: 256, minLength: 1 },
+      resourceRef: "r",
       scope: "global",
       slug: "ada",
-      resourceRef: "r",
-      bounds: { minLength: 1, maxLength: 256 },
     });
     const caseKept = new Slugs(component, {
       foldCase: false,
@@ -100,7 +103,7 @@ describe("Slugs client options", () => {
   });
 
   test("the generated ComponentApi and SlugsComponent are the same shape", () => {
-    const api = component as unknown as ComponentApi;
+    const api = component;
     const asClient: SlugsComponent = api;
     const asGenerated: ComponentApi = asClient;
     expect(asGenerated).toBe(component);
@@ -113,7 +116,7 @@ describe("Slugs client options", () => {
     { minLength: -1 },
     { minLength: 0.5 },
     { maxLength: 0 },
-    { minLength: 5, maxLength: 4 },
+    { maxLength: 4, minLength: 5 },
     { defaultScope: "" },
   ])("invalid options %j are rejected at construction", (options) => {
     let thrown: unknown;

@@ -1,14 +1,16 @@
 import type { FunctionArgs } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type { SlugsComponent } from "../client/index.js";
+import { Slugs } from "../client/index.js";
+
 import { api, internal } from "./_generated/api.js";
 import schema from "./schema.js";
-import { Slugs } from "../client/index.js";
-import type { SlugsComponent } from "../client/index.js";
 
 const modules = import.meta.glob("./**/*.ts");
 const scope = "global";
-const bounds = { minLength: 1, maxLength: 256 };
+const bounds = { maxLength: 256, minLength: 1 };
 
 function setup() {
   return convexTest(schema, modules);
@@ -20,10 +22,10 @@ async function reserve(
   resourceRef: string,
 ) {
   return await t.mutation(api.mutations.reserve, {
+    bounds,
+    resourceRef,
     scope,
     slug,
-    resourceRef,
-    bounds,
   });
 }
 
@@ -33,10 +35,10 @@ async function rename(
   toSlug: string,
 ) {
   return await t.mutation(api.mutations.rename, {
-    scope,
-    fromSlug,
-    toSlug,
     bounds,
+    fromSlug,
+    scope,
+    toSlug,
   });
 }
 
@@ -53,14 +55,14 @@ describe("slugs component — internal repair and inspection APIs", () => {
     const t = setup();
     await reserve(t, "src", "r");
     await t.mutation(internal.mutations.insertRedirectRaw, {
-      scope,
       fromSlug: "src",
+      scope,
       toSlug: "stale",
     });
     expect(await rename(t, "src", "dst")).toEqual({ ok: true });
-    expect(
-      await t.query(api.queries.redirectFor, { scope, slug: "src" }),
-    ).toBe("dst");
+    expect(await t.query(api.queries.redirectFor, { scope, slug: "src" })).toBe(
+      "dst",
+    );
     expect(await t.query(internal.queries.countRedirects, { scope })).toBe(1);
   });
 
@@ -68,17 +70,17 @@ describe("slugs component — internal repair and inspection APIs", () => {
     const t = setup();
     await reserve(t, "twin", "first");
     await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "first-dup",
       scope,
       slug: "twin",
-      resourceRef: "first-dup",
     });
     expect(await t.query(api.queries.resolve, { scope, slug: "twin" })).toBe(
       "first",
     );
     expect(
       await t.query(api.queries.slugForResource, {
-        scope,
         resourceRef: "first",
+        scope,
       }),
     ).toBe("twin");
     expect(await rename(t, "twin", "twin3")).toEqual({ ok: true });
@@ -91,13 +93,13 @@ describe("slugs component — internal repair and inspection APIs", () => {
     const t = setup();
     await reserve(t, "mb", "r1");
     await t.mutation(internal.mutations.insertRedirectRaw, {
-      scope,
       fromSlug: "ma",
+      scope,
       toSlug: "mb",
     });
     await t.mutation(internal.mutations.insertRedirectRaw, {
-      scope,
       fromSlug: "mx",
+      scope,
       toSlug: "mb",
     });
     await rename(t, "mb", "mc");
@@ -147,9 +149,9 @@ describe("slugs component — redirect and history integrity", () => {
       "doc",
     );
     for (const old of ["a", "c"]) {
-      expect(
-        await t.query(api.queries.redirectFor, { scope, slug: old }),
-      ).toBe("b");
+      expect(await t.query(api.queries.redirectFor, { scope, slug: old })).toBe(
+        "b",
+      );
     }
     expect(await t.query(api.queries.redirectFor, { scope, slug: "b" })).toBe(
       null,
@@ -171,7 +173,10 @@ describe("slugs component — concurrent claims", () => {
     const t = setup();
     await reserve(t, "x", "rx");
     await reserve(t, "y", "ry");
-    const results = await Promise.all([rename(t, "x", "z"), rename(t, "y", "z")]);
+    const results = await Promise.all([
+      rename(t, "x", "z"),
+      rename(t, "y", "z"),
+    ]);
     expect(results.filter((r) => r.ok)).toHaveLength(1);
     expect(results.filter((r) => r.reason === "SLUG_TAKEN")).toHaveLength(1);
   });
@@ -184,10 +189,10 @@ describe("slugs component — argument validation", () => {
     const t = setup();
     await expect(
       t.mutation(api.mutations.reserve, {
+        bounds,
+        resourceRef: "r",
         scope: "",
         slug: "s",
-        resourceRef: "r",
-        bounds,
       }),
     ).rejects.toMatchObject(invalid);
     await expect(reserve(t, "s", "")).rejects.toMatchObject(invalid);
@@ -196,10 +201,10 @@ describe("slugs component — argument validation", () => {
     ).rejects.toMatchObject(invalid);
     await expect(
       t.mutation(api.mutations.rename, {
-        scope: "",
-        fromSlug: "a",
-        toSlug: "b",
         bounds,
+        fromSlug: "a",
+        scope: "",
+        toSlug: "b",
       }),
     ).rejects.toMatchObject(invalid);
   });
@@ -207,27 +212,27 @@ describe("slugs component — argument validation", () => {
   test("non-finite or inverted bounds are rejected", async () => {
     const t = setup();
     for (const b of [
-      { minLength: 1, maxLength: Number.NaN },
-      { minLength: Number.NaN, maxLength: 5 },
-      { minLength: 1, maxLength: Number.POSITIVE_INFINITY },
-      { minLength: 3, maxLength: 2 },
-      { minLength: 1, maxLength: 2.5 },
+      { maxLength: Number.NaN, minLength: 1 },
+      { maxLength: 5, minLength: Number.NaN },
+      { maxLength: Number.POSITIVE_INFINITY, minLength: 1 },
+      { maxLength: 2, minLength: 3 },
+      { maxLength: 2.5, minLength: 1 },
     ]) {
       await expect(
         t.mutation(api.mutations.reserve, {
+          bounds: b,
+          resourceRef: "r",
           scope,
           slug: "s",
-          resourceRef: "r",
-          bounds: b,
         }),
       ).rejects.toMatchObject(invalid);
     }
     await expect(
       t.mutation(api.mutations.rename, {
-        scope,
+        bounds: { maxLength: Number.NaN, minLength: 1 },
         fromSlug: "a",
+        scope,
         toSlug: "b",
-        bounds: { minLength: 1, maxLength: Number.NaN },
       }),
     ).rejects.toMatchObject(invalid);
   });
@@ -235,13 +240,20 @@ describe("slugs component — argument validation", () => {
   test("a 0.1.0 row under scope '' can be read but not released or renamed", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope: "", slug: "old", resourceRef: "r" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "r",
+        scope: "",
+        slug: "old",
+      });
     });
     expect(await t.query(api.queries.resolve, { scope: "", slug: "old" })).toBe(
       "r",
     );
     expect(
-      await t.query(api.queries.slugForResource, { scope: "", resourceRef: "r" }),
+      await t.query(api.queries.slugForResource, {
+        resourceRef: "r",
+        scope: "",
+      }),
     ).toBe("old");
     expect(
       await t.query(api.queries.redirectFor, { scope: "", slug: "old" }),
@@ -251,10 +263,10 @@ describe("slugs component — argument validation", () => {
     ).rejects.toMatchObject(invalid);
     await expect(
       t.mutation(api.mutations.rename, {
-        scope: "",
-        fromSlug: "old",
-        toSlug: "new",
         bounds,
+        fromSlug: "old",
+        scope: "",
+        toSlug: "new",
       }),
     ).rejects.toMatchObject(invalid);
     expect(await t.query(api.queries.resolve, { scope: "", slug: "old" })).toBe(
@@ -266,31 +278,31 @@ describe("slugs component — argument validation", () => {
 describe("slugs component — 1024 UTF-16 code unit cap on writes", () => {
   const invalid = { data: { code: "INVALID_ARGUMENT" } };
   // Bounds wider than the cap: the cap holds whatever the caller passes.
-  const wide = { minLength: 1, maxLength: 1_000_000 };
+  const wide = { maxLength: 1_000_000, minLength: 1 };
   const at = "s".repeat(1024);
   const over = "s".repeat(1025);
 
   function write(
     t: ReturnType<typeof setup>,
-    args: { scope?: string; slug?: string; resourceRef?: string },
+    args: { resourceRef?: string; scope?: string; slug?: string },
   ) {
     return t.mutation(api.mutations.reserve, {
+      bounds: wide,
+      resourceRef: args.resourceRef ?? "r",
       scope: args.scope ?? scope,
       slug: args.slug ?? "s",
-      resourceRef: args.resourceRef ?? "r",
-      bounds: wide,
     });
   }
 
   function move(
     t: ReturnType<typeof setup>,
-    args: { scope?: string; fromSlug: string; toSlug: string },
+    args: { fromSlug: string; scope?: string; toSlug: string },
   ) {
     return t.mutation(api.mutations.rename, {
-      scope: args.scope ?? scope,
-      fromSlug: args.fromSlug,
-      toSlug: args.toSlug,
       bounds: wide,
+      fromSlug: args.fromSlug,
+      scope: args.scope ?? scope,
+      toSlug: args.toSlug,
     });
   }
 
@@ -324,11 +336,11 @@ describe("slugs component — 1024 UTF-16 code unit cap on writes", () => {
     const overScope = "x".repeat(1025);
     await expect(write(t, { scope: overScope })).rejects.toMatchObject(invalid);
     await expect(
-      move(t, { scope: overScope, fromSlug: "a", toSlug: "b" }),
+      move(t, { fromSlug: "a", scope: overScope, toSlug: "b" }),
     ).rejects.toMatchObject(invalid);
     expect(await write(t, { scope: atScope, slug: "a" })).toEqual({ ok: true });
     expect(
-      await move(t, { scope: atScope, fromSlug: "a", toSlug: "b" }),
+      await move(t, { fromSlug: "a", scope: atScope, toSlug: "b" }),
     ).toEqual({ ok: true });
     expect(
       await t.query(api.queries.resolve, { scope: atScope, slug: "b" }),
@@ -345,8 +357,8 @@ describe("slugs component — 1024 UTF-16 code unit cap on writes", () => {
     });
     expect(
       await t.query(api.queries.slugForResource, {
-        scope,
         resourceRef: "r".repeat(1024),
+        scope,
       }),
     ).toBe("s");
   });
@@ -357,7 +369,7 @@ describe("slugs component — 1024 UTF-16 code unit cap on writes", () => {
     const emoji512 = "😀".repeat(512);
     const emoji513 = "😀".repeat(513);
     expect(emoji512.length).toBe(1024);
-    expect([...emoji513]).toHaveLength(513); // well under 1024 code points
+    expect(Array.from(emoji513)).toHaveLength(513); // well under 1024 code points
     expect(new TextEncoder().encode(emoji512)).toHaveLength(2048); // over 1024 bytes
     expect(await write(t, { slug: emoji513 })).toEqual({
       ok: false,
@@ -373,9 +385,9 @@ describe("slugs component — 1024 UTF-16 code unit cap on writes", () => {
       ok: true,
     });
     await expect(
-      write(t, { slug: "e", resourceRef: emoji513 }),
+      write(t, { resourceRef: emoji513, slug: "e" }),
     ).rejects.toMatchObject(invalid);
-    expect(await write(t, { slug: "e", resourceRef: emoji512 })).toEqual({
+    expect(await write(t, { resourceRef: emoji512, slug: "e" })).toEqual({
       ok: true,
     });
   });
@@ -406,16 +418,16 @@ describe("slugs component — rows stored over the cap by an older version", () 
 
   async function seed(t: ReturnType<typeof setup>) {
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: longSlug, resourceRef: "a" });
-      await ctx.db.insert("slugs", { scope, slug: "b", resourceRef: longRef });
+      await ctx.db.insert("slugs", { resourceRef: "a", scope, slug: longSlug });
+      await ctx.db.insert("slugs", { resourceRef: longRef, scope, slug: "b" });
       await ctx.db.insert("slugs", {
+        resourceRef: "c",
         scope: longScope,
         slug: "c",
-        resourceRef: "c",
       });
       await ctx.db.insert("redirects", {
-        scope,
         fromSlug: "old",
+        scope,
         toSlug: longSlug,
       });
     });
@@ -428,12 +440,12 @@ describe("slugs component — rows stored over the cap by an older version", () 
       "a",
     );
     expect(
-      await t.query(api.queries.slugForResource, { scope, resourceRef: "a" }),
+      await t.query(api.queries.slugForResource, { resourceRef: "a", scope }),
     ).toBe(longSlug);
     expect(
       await t.query(api.queries.slugForResource, {
-        scope,
         resourceRef: longRef,
+        scope,
       }),
     ).toBe("b");
     expect(await t.query(api.queries.resolve, { scope, slug: "b" })).toBe(
@@ -461,8 +473,8 @@ describe("slugs component — rows stored over the cap by an older version", () 
     ).toBeNull();
     expect(
       await t.query(api.queries.slugForResource, {
-        scope,
         resourceRef: longRef,
+        scope,
       }),
     ).toBeNull();
     expect(
@@ -491,8 +503,8 @@ describe("slugs component — rows stored over the cap by an older version", () 
     expect(await rename(t, "b", "b2")).toEqual({ ok: true });
     expect(
       await t.query(api.queries.slugForResource, {
-        scope,
         resourceRef: longRef,
+        scope,
       }),
     ).toBe("b2");
   });
@@ -500,21 +512,21 @@ describe("slugs component — rows stored over the cap by an older version", () 
   test("reserving or renaming onto an over-cap slug is SLUG_INVALID and leaves the row", async () => {
     const t = setup();
     await seed(t);
-    const wide = { minLength: 1, maxLength: 1_000_000 };
+    const wide = { maxLength: 1_000_000, minLength: 1 };
     expect(
       await t.mutation(api.mutations.reserve, {
+        bounds: wide,
+        resourceRef: "z",
         scope,
         slug: longSlug,
-        resourceRef: "z",
-        bounds: wide,
       }),
     ).toEqual({ ok: false, reason: "SLUG_INVALID" });
     expect(
       await t.mutation(api.mutations.rename, {
-        scope,
-        fromSlug: "b",
-        toSlug: longSlug,
         bounds: wide,
+        fromSlug: "b",
+        scope,
+        toSlug: longSlug,
       }),
     ).toEqual({ ok: false, reason: "SLUG_INVALID" });
     expect(await t.query(api.queries.resolve, { scope, slug: longSlug })).toBe(
@@ -530,18 +542,18 @@ describe("slugs component — rows stored over the cap by an older version", () 
     await seed(t);
     await expect(
       t.mutation(api.mutations.reserve, {
+        bounds,
+        resourceRef: "d",
         scope: longScope,
         slug: "d",
-        resourceRef: "d",
-        bounds,
       }),
     ).rejects.toMatchObject(invalid);
     await expect(
       t.mutation(api.mutations.rename, {
-        scope: longScope,
-        fromSlug: "c",
-        toSlug: "c2",
         bounds,
+        fromSlug: "c",
+        scope: longScope,
+        toSlug: "c2",
       }),
     ).rejects.toMatchObject(invalid);
     expect(
@@ -550,28 +562,51 @@ describe("slugs component — rows stored over the cap by an older version", () 
   });
 });
 
+function client(t: ReturnType<typeof setup>) {
+  const runner = {
+    runMutation: (ref: unknown, args: unknown) =>
+      t.mutation(ref as typeof api.mutations.reserve, args as never),
+    runQuery: (ref: unknown, args: unknown) =>
+      t.query(ref as typeof api.queries.resolve, args as never),
+  } as unknown as Parameters<Slugs["reserve"]>[0] &
+    Parameters<Slugs["resolve"]>[0];
+  return { runner, slugs: new Slugs(api as unknown as SlugsComponent) };
+}
+
+async function runAll(t: ReturnType<typeof setup>, batch?: number) {
+  vi.useFakeTimers();
+  const first = await t.mutation(
+    internal.mutations.normalizeStoredSlugs,
+    batch === undefined ? {} : { batch },
+  );
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  return first;
+}
+
+async function rows(t: ReturnType<typeof setup>) {
+  return await t.run(async (ctx) => {
+    const redirects = await ctx.db.query("redirects").collect();
+    const slugs = await ctx.db.query("slugs").collect();
+    return {
+      redirects: redirects.map((r) => [r.fromSlug, r.toSlug]),
+      slugs: slugs.map((r) => [r.slug, r.resourceRef]),
+    };
+  });
+}
+
 describe("slugs component — letters that compose only after lowercasing", () => {
   // "H" + U+0331 has no precomposed capital, so NFC leaves it as two code
-  // points; lowercased it is "h" + U+0331, which NFC composes to U+1E96.
+  // points; lowercased it becomes "h" + U+0331, which NFC composes to U+1E96.
   const upper = "H̱";
   const decomposed = "ẖ";
   const composed = "ẖ";
 
-  function client(t: ReturnType<typeof setup>) {
-    const runner = {
-      runMutation: (ref: unknown, args: unknown) =>
-        t.mutation(ref as typeof api.mutations.reserve, args as never),
-      runQuery: (ref: unknown, args: unknown) =>
-        t.query(ref as typeof api.queries.resolve, args as never),
-    } as unknown as Parameters<Slugs["reserve"]>[0] &
-      Parameters<Slugs["resolve"]>[0];
-    return { runner, slugs: new Slugs(api as unknown as SlugsComponent) };
-  }
-
   test("look-alike spellings are one slug", async () => {
     const t = setup();
     const { runner, slugs } = client(t);
-    expect(await slugs.reserve(runner, composed, "alice")).toEqual({ ok: true });
+    expect(await slugs.reserve(runner, composed, "alice")).toEqual({
+      ok: true,
+    });
     expect(await slugs.reserve(runner, upper, "mallory")).toEqual({
       ok: false,
       reason: "SLUG_TAKEN",
@@ -594,9 +629,9 @@ describe("slugs component — letters that compose only after lowercasing", () =
     const t = setup();
     const { runner, slugs } = client(t);
     await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "carol",
       scope,
       slug: decomposed,
-      resourceRef: "carol",
     });
     // The same input that reserved it still finds it, and it still blocks it.
     expect(await slugs.resolve(runner, upper)).toBe("carol");
@@ -619,14 +654,16 @@ describe("slugs component — letters that compose only after lowercasing", () =
     const t = setup();
     const { runner, slugs } = client(t);
     await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "carol",
       scope,
       slug: decomposed,
-      resourceRef: "carol",
     });
     expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
     // The redirect is stored under the NFC form, like a new row.
     const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
-    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[composed, "carol-2"]]);
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([
+      [composed, "carol-2"],
+    ]);
 
     // Another resource takes the free name with the one-character spelling.
     expect(await slugs.reserve(runner, composed, "dave")).toEqual({ ok: true });
@@ -638,21 +675,41 @@ describe("slugs component — letters that compose only after lowercasing", () =
   test("renaming an old row drops a redirect an earlier version stored under its old form", async () => {
     const t = setup();
     const { runner, slugs } = client(t);
-    await t.mutation(internal.mutations.insertRaw, { scope, slug: decomposed, resourceRef: "carol" });
-    await t.mutation(internal.mutations.insertRedirectRaw, { scope, fromSlug: decomposed, toSlug: "stale" });
+    await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "carol",
+      scope,
+      slug: decomposed,
+    });
+    await t.mutation(internal.mutations.insertRedirectRaw, {
+      fromSlug: decomposed,
+      scope,
+      toSlug: "stale",
+    });
     expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
     const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
-    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[composed, "carol-2"]]);
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([
+      [composed, "carol-2"],
+    ]);
   });
 
   test("renaming an old row whose NFC form another row holds keeps the redirect off that live slug", async () => {
     const t = setup();
     const { runner, slugs } = client(t);
-    await t.mutation(internal.mutations.insertRaw, { scope, slug: decomposed, resourceRef: "carol" });
-    await t.mutation(internal.mutations.insertRaw, { scope, slug: composed, resourceRef: "dave" });
+    await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "carol",
+      scope,
+      slug: decomposed,
+    });
+    await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "dave",
+      scope,
+      slug: composed,
+    });
     expect(await slugs.rename(runner, upper, "carol-2")).toEqual({ ok: true });
     const redirects = await t.run((ctx) => ctx.db.query("redirects").collect());
-    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([[decomposed, "carol-2"]]);
+    expect(redirects.map((row) => [row.fromSlug, row.toSlug])).toEqual([
+      [decomposed, "carol-2"],
+    ]);
     expect(await slugs.resolve(runner, composed)).toBe("dave");
   });
 
@@ -660,13 +717,13 @@ describe("slugs component — letters that compose only after lowercasing", () =
     const t = setup();
     const { runner, slugs } = client(t);
     await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "dave",
       scope,
       slug: decomposed,
-      resourceRef: "dave",
     });
     await t.mutation(internal.mutations.insertRedirectRaw, {
-      scope,
       fromSlug: "old",
+      scope,
       toSlug: decomposed,
     });
     await slugs.release(runner, upper);
@@ -683,50 +740,45 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
     vi.useRealTimers();
   });
 
-  async function runAll(t: ReturnType<typeof setup>, batch?: number) {
-    vi.useFakeTimers();
-    const first = await t.mutation(
-      internal.mutations.normalizeStoredSlugs,
-      batch === undefined ? {} : { batch },
-    );
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    return first;
-  }
-
-  async function rows(t: ReturnType<typeof setup>) {
-    return await t.run(async (ctx) => ({
-      slugs: (await ctx.db.query("slugs").collect()).map((r) => [
-        r.slug,
-        r.resourceRef,
-      ]),
-      redirects: (await ctx.db.query("redirects").collect()).map((r) => [
-        r.fromSlug,
-        r.toSlug,
-      ]),
-    }));
-  }
-
   test("moves old rows and their redirects to the NFC form", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
-      await ctx.db.insert("slugs", { scope, slug: "plain", resourceRef: "erin" });
-      await ctx.db.insert("redirects", { scope, fromSlug: "old", toSlug: decomposed });
-      await ctx.db.insert("redirects", { scope, fromSlug: "j\u030C", toSlug: "plain" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "carol",
+        scope,
+        slug: decomposed,
+      });
+      await ctx.db.insert("slugs", {
+        resourceRef: "erin",
+        scope,
+        slug: "plain",
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: "old",
+        scope,
+        toSlug: decomposed,
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: "j\u030C",
+        scope,
+        toSlug: "plain",
+      });
     });
     await runAll(t, 1);
     expect(await rows(t)).toEqual({
-      slugs: [
-        [composed, "carol"],
-        ["plain", "erin"],
-      ],
       redirects: [
         ["old", composed],
         ["\u01F0", "plain"],
       ],
+      slugs: [
+        [composed, "carol"],
+        ["plain", "erin"],
+      ],
     });
     // The value slugForResource returns now resolves, and the look-alike is taken.
-    expect(await t.query(api.queries.resolve, { scope, slug: composed })).toBe("carol");
+    expect(await t.query(api.queries.resolve, { scope, slug: composed })).toBe(
+      "carol",
+    );
     expect(await reserve(t, composed, "mallory")).toEqual({
       ok: false,
       reason: "SLUG_TAKEN",
@@ -736,24 +788,40 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
   test("leaves and reports a row whose NFC form another resource holds", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
-      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
-      await ctx.db.insert("redirects", { scope, fromSlug: "j\u030C", toSlug: "a" });
-      await ctx.db.insert("redirects", { scope, fromSlug: "\u01F0", toSlug: "b" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "carol",
+        scope,
+        slug: decomposed,
+      });
+      await ctx.db.insert("slugs", {
+        resourceRef: "mallory",
+        scope,
+        slug: composed,
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: "j\u030C",
+        scope,
+        toSlug: "a",
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: "\u01F0",
+        scope,
+        toSlug: "b",
+      });
     });
     const first = await runAll(t);
     expect(first).toEqual({
-      fixed: 0,
       conflicts: [
         {
-          table: "slugs",
-          scope,
-          slug: decomposed,
+          heldBy: "mallory",
           nfcSlug: composed,
           resourceRef: "carol",
-          heldBy: "mallory",
+          scope,
+          slug: decomposed,
+          table: "slugs",
         },
       ],
+      fixed: 0,
       isDone: false,
     });
     const after = await rows(t);
@@ -768,17 +836,17 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
         table: "redirects",
       }),
     ).toEqual({
-      fixed: 0,
       conflicts: [
         {
-          table: "redirects",
+          nfcSlug: "\u01F0",
+          otherToSlug: "b",
           scope,
           slug: "j\u030C",
-          nfcSlug: "\u01F0",
+          table: "redirects",
           toSlug: "a",
-          otherToSlug: "b",
         },
       ],
+      fixed: 0,
       isDone: true,
     });
   });
@@ -786,10 +854,20 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
   test("logs each conflict with non-ASCII escaped", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
-      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "carol",
+        scope,
+        slug: decomposed,
+      });
+      await ctx.db.insert("slugs", {
+        resourceRef: "mallory",
+        scope,
+        slug: composed,
+      });
     });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+      // Keep the expected warning out of the test output.
+    });
     await t.mutation(internal.mutations.normalizeStoredSlugs, {
       table: "slugs",
     });
@@ -799,52 +877,103 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
     warn.mockRestore();
   });
 
+  test("logs a redirect conflict with its keys in a fixed order", async () => {
+    const t = setup();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("redirects", {
+        fromSlug: "j\u030C",
+        scope,
+        toSlug: "a",
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: "\u01F0",
+        scope,
+        toSlug: "b",
+      });
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+      // Keep the expected warning out of the test output.
+    });
+    await t.mutation(internal.mutations.normalizeStoredSlugs, {
+      table: "redirects",
+    });
+    expect(warn).toHaveBeenCalledWith(
+      'normalizeStoredSlugs: NFC form already taken {"table":"redirects","scope":"global","slug":"j\\u030c","nfcSlug":"\\u01f0","toSlug":"a","otherToSlug":"b"}',
+    );
+    warn.mockRestore();
+  });
+
   test("a conflict is settled through the component's release", async () => {
     const t = setup();
     const seed = async () => {
       await t.run(async (ctx) => {
-        for (const doc of await ctx.db.query("slugs").collect()) {
-          await ctx.db.delete("slugs", doc._id);
+        for (const document of await ctx.db.query("slugs").collect()) {
+          await ctx.db.delete("slugs", document._id);
         }
-        await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
-        await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "mallory" });
+        await ctx.db.insert("slugs", {
+          resourceRef: "carol",
+          scope,
+          slug: decomposed,
+        });
+        await ctx.db.insert("slugs", {
+          resourceRef: "mallory",
+          scope,
+          slug: composed,
+        });
       });
     };
-    // Keep the NFC holder: release the reported value exactly as stored.
+    // Keep the NFC holder: release the reported value as stored.
     await seed();
     await t.mutation(api.mutations.release, { scope, slug: decomposed });
-    expect((await rows(t)).slugs).toEqual([[composed, "mallory"]]);
+    const keptNfc = await rows(t);
+    expect(keptNfc.slugs).toEqual([[composed, "mallory"]]);
     // Keep the old row instead: release the NFC form, then run the fix-up again.
     await seed();
     await t.mutation(api.mutations.release, { scope, slug: composed });
-    expect((await runAll(t)).fixed).toBe(1);
-    expect((await rows(t)).slugs).toEqual([[composed, "carol"]]);
+    const rerun = await runAll(t);
+    expect(rerun.fixed).toBe(1);
+    const keptOld = await rows(t);
+    expect(keptOld.slugs).toEqual([[composed, "carol"]]);
   });
 
   test("deletes an old-name redirect whose NFC form is a live slug", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: composed, resourceRef: "carol" });
-      await ctx.db.insert("redirects", { scope, fromSlug: decomposed, toSlug: "gone" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "carol",
+        scope,
+        slug: composed,
+      });
+      await ctx.db.insert("redirects", {
+        fromSlug: decomposed,
+        scope,
+        toSlug: "gone",
+      });
     });
     await runAll(t);
-    expect((await rows(t)).redirects).toEqual([]);
+    const after = await rows(t);
+    expect(after.redirects).toEqual([]);
   });
 
   test("is idempotent and changes nothing on a second run", async () => {
     const t = setup();
     await t.run(async (ctx) => {
-      await ctx.db.insert("slugs", { scope, slug: decomposed, resourceRef: "carol" });
+      await ctx.db.insert("slugs", {
+        resourceRef: "carol",
+        scope,
+        slug: decomposed,
+      });
     });
-    expect((await runAll(t)).fixed).toBe(1);
+    const first = await runAll(t);
+    expect(first.fixed).toBe(1);
     const before = await rows(t);
-    expect(await runAll(t)).toEqual({ fixed: 0, conflicts: [], isDone: false });
+    expect(await runAll(t)).toEqual({ conflicts: [], fixed: 0, isDone: false });
     expect(await rows(t)).toEqual(before);
     expect(
       await t.mutation(internal.mutations.normalizeStoredSlugs, {
         table: "redirects",
       }),
-    ).toEqual({ fixed: 0, conflicts: [], isDone: true });
+    ).toEqual({ conflicts: [], fixed: 0, isDone: true });
   });
 
   test.each([0, 501, 1.5])("rejects batch %s", async (batch) => {
@@ -857,11 +986,14 @@ describe("slugs component — normalizeStoredSlugs fix-up for 0.2.0 rows", () =>
   test("rename from an old row to its NFC form records no redirect", async () => {
     const t = setup();
     await t.mutation(internal.mutations.insertRaw, {
+      resourceRef: "carol",
       scope,
       slug: decomposed,
-      resourceRef: "carol",
     });
     expect(await rename(t, decomposed, composed)).toEqual({ ok: true });
-    expect(await rows(t)).toEqual({ slugs: [[composed, "carol"]], redirects: [] });
+    expect(await rows(t)).toEqual({
+      redirects: [],
+      slugs: [[composed, "carol"]],
+    });
   });
 });

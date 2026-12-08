@@ -27,6 +27,6 @@ export const reserveResult = v.object({
  * at the trust boundary even if a caller bypasses the client class.
  */
 export const lengthBounds = v.object({
-  minLength: v.number(),
   maxLength: v.number(),
+  minLength: v.number(),
 });

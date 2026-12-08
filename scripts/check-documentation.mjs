@@ -3,6 +3,7 @@
 // test-package.mjs runs `checkDocumentation` on the installed tarball, which
 // adds the export checks against the built types.
 import assert from "node:assert/strict";
+import console from "node:console";
 import {
   existsSync,
   mkdirSync,
@@ -184,7 +185,7 @@ const imports = (source, name) =>
  * Every `@vllnt/<x>` linked under "Related packages" is a real code relation
  * (a package.json dependency or an import in `src/` or `example/`) and links
  * its package page `https://oss.vllnt.com/packages/<x>`.
- * @param {string} readme README text
+ * @param {string} readme the README text
  * @param {Metadata} metadata package.json contents
  * @param {string[]} sources texts of the package's code (see `codeSources`)
  */
@@ -526,7 +527,7 @@ function checkIdentity(texts, parts, metadata) {
   const title = readme.indexOf("\n");
   const intro = readme
     .slice(title, readme.indexOf("\n## ", title))
-    .replace(
+    .replaceAll(
       /!\[[^\]]*\]\(https:\/\/raw\.githubusercontent\.com\/vllnt\/[^)]+\/\.github\/assets\/thumbnail\.png\)/g,
       "",
     )
@@ -699,9 +700,11 @@ export function convexHost(installed, examples) {
 const invoked = process.argv[1];
 if (invoked && import.meta.url === pathToFileURL(invoked).href) {
   const root = process.cwd();
+  /** @type {Metadata} */
+  const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   checkRelatedPackages(
     readFileSync(join(root, "README.md"), "utf8"),
-    JSON.parse(readFileSync(join(root, "package.json"), "utf8")),
+    metadata,
     codeSources(root),
   );
   const { texts } = checkSources(root);
@@ -710,5 +713,5 @@ if (invoked && import.meta.url === pathToFileURL(invoked).href) {
     join(root, "package.json"),
     ...filesUnder(join(root, "src")),
   ]);
-  console.log("OK    README documentation contract");
+  console.info("OK    README documentation contract");
 }

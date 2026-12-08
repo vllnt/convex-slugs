@@ -1,10 +1,12 @@
 import { ConvexError, v } from "convex/values";
+
+import { lookupKeys, storedSlug } from "../shared.js";
+
 import { internal } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
-import { internalMutation, mutation } from "./_generated/server.js";
 import type { MutationCtx } from "./_generated/server.js";
+import { internalMutation, mutation } from "./_generated/server.js";
 import { lengthBounds, reserveResult } from "./validators.js";
-import { lookupKeys, storedSlug } from "../shared.js";
 
 /**
  * Hard cap, in UTF-16 code units (`string.length`), on the slug, `scope` and
@@ -21,12 +23,12 @@ const MAX_INPUT_LENGTH = 1024;
  * and on writes a scope or ref over {@link MAX_INPUT_LENGTH}).
  */
 function assertArgs(args: {
-  scope: string;
+  bounds?: { maxLength: number; minLength: number };
   resourceRef?: string;
-  bounds?: { minLength: number; maxLength: number };
+  scope: string;
 }): void {
-  const { scope, resourceRef, bounds } = args;
-  // Only `reserve` and `rename` pass `bounds`; they are the size-capped writes.
+  const { bounds, resourceRef, scope } = args;
+  // `reserve` and `rename` alone pass `bounds`; they are the size-capped writes.
   const isWrite = bounds !== undefined;
   const badBounds =
     isWrite &&
@@ -50,7 +52,7 @@ function assertArgs(args: {
 /** Whether a slug to be written is empty, outside `bounds`, or over the cap. */
 function slugOutOfBounds(
   slug: string,
-  bounds: { minLength: number; maxLength: number },
+  bounds: { maxLength: number; minLength: number },
 ): boolean {
   return (
     slug.length < Math.max(1, bounds.minLength) ||
@@ -81,10 +83,9 @@ async function findSlug(
 /** Delete every redirect in `scope` whose `field` is one of `keys`. */
 async function deleteRedirects(
   ctx: MutationCtx,
-  scope: string,
-  field: "fromSlug" | "toSlug",
-  keys: string[],
+  where: { field: "fromSlug" | "toSlug"; keys: string[]; scope: string },
 ): Promise<void> {
+  const { field, keys, scope } = where;
   const index = field === "fromSlug" ? "by_scope_from" : "by_scope_to";
   const rows = await Promise.all(
     keys.map((key) =>
@@ -97,6 +98,57 @@ async function deleteRedirects(
   for (const row of rows.flat()) {
     await ctx.db.delete("redirects", row._id);
   }
+}
+
+/** A slug moving from `fromSlug` to `toSlug` within `scope`. */
+type SlugMove = { fromSlug: string; scope: string; toSlug: string };
+
+/** Point every redirect in `scope` that ends at `fromSlug` at `toSlug`. */
+async function repointRedirects(
+  ctx: MutationCtx,
+  move: SlugMove,
+): Promise<void> {
+  const inbound = await ctx.db
+    .query("redirects")
+    .withIndex("by_scope_to", (q) =>
+      q.eq("scope", move.scope).eq("toSlug", move.fromSlug),
+    )
+    .collect();
+  for (const row of inbound) {
+    await ctx.db.patch("redirects", row._id, { toSlug: move.toSlug });
+  }
+}
+
+/**
+ * Upsert the redirect a rename leaves at `fromSlug`, the key the renamed row
+ * was stored under (the 0.2.0 form for an older row).
+ */
+async function recordRedirect(ctx: MutationCtx, move: SlugMove): Promise<void> {
+  const { fromSlug, scope, toSlug } = move;
+  // Moving a 0.2.0 row to its NFC form keeps the same name: no redirect.
+  const nfcFrom = storedSlug(fromSlug);
+  if (nfcFrom === toSlug) {
+    return;
+  }
+  // Store the redirect under the NFC form, like every new row, so a later
+  // `reserve` of the name in any spelling deletes it, and drop one left under
+  // a 0.2.0 row's old form. If another row already holds the NFC form (a
+  // 0.2.0 row and a newer one can coexist), keep the old form so no redirect
+  // starts at a live slug.
+  let redirectFrom = fromSlug;
+  if (nfcFrom !== fromSlug && (await findSlug(ctx, scope, nfcFrom)) === null) {
+    redirectFrom = nfcFrom;
+    await deleteRedirects(ctx, { field: "fromSlug", keys: [fromSlug], scope });
+  }
+  const existing = await ctx.db
+    .query("redirects")
+    .withIndex("by_scope_from", (q) =>
+      q.eq("scope", scope).eq("fromSlug", redirectFrom),
+    )
+    .first();
+  await (existing === null
+    ? ctx.db.insert("redirects", { fromSlug: redirectFrom, scope, toSlug })
+    : ctx.db.patch("redirects", existing._id, { toSlug }));
 }
 
 /**
@@ -113,12 +165,11 @@ async function deleteRedirects(
  */
 export const reserve = mutation({
   args: {
+    bounds: lengthBounds,
+    resourceRef: v.string(),
     scope: v.string(),
     slug: v.string(),
-    resourceRef: v.string(),
-    bounds: lengthBounds,
   },
-  returns: reserveResult,
   handler: async (ctx, args) => {
     assertArgs(args);
     const slug = storedSlug(args.slug);
@@ -128,14 +179,19 @@ export const reserve = mutation({
     if ((await findSlug(ctx, args.scope, args.slug)) !== null) {
       return { ok: false, reason: "SLUG_TAKEN" as const };
     }
-    await deleteRedirects(ctx, args.scope, "fromSlug", lookupKeys(args.slug));
+    await deleteRedirects(ctx, {
+      field: "fromSlug",
+      keys: lookupKeys(args.slug),
+      scope: args.scope,
+    });
     await ctx.db.insert("slugs", {
+      resourceRef: args.resourceRef,
       scope: args.scope,
       slug,
-      resourceRef: args.resourceRef,
     });
     return { ok: true };
   },
+  returns: reserveResult,
 });
 
 /**
@@ -149,7 +205,6 @@ export const reserve = mutation({
  */
 export const release = mutation({
   args: { scope: v.string(), slug: v.string() },
-  returns: v.null(),
   handler: async (ctx, args) => {
     assertArgs(args);
     const existing = await findSlug(ctx, args.scope, args.slug);
@@ -158,9 +213,14 @@ export const release = mutation({
     }
     const released =
       existing === null ? lookupKeys(args.slug) : [existing.slug];
-    await deleteRedirects(ctx, args.scope, "toSlug", released);
+    await deleteRedirects(ctx, {
+      field: "toSlug",
+      keys: released,
+      scope: args.scope,
+    });
     return null;
   },
+  returns: v.null(),
 });
 
 /**
@@ -172,13 +232,13 @@ export const release = mutation({
  * The redirect is keyed by the NFC form of `fromSlug`, also for a row 0.2.0
  * stored in the old form, unless another row holds that NFC form.
  *
- * Any redirect leaving `toSlug` is removed (it is a live name again), so no
+ * Any redirect leaving `toSlug` is removed (the name is live again), so no
  * redirect ever starts at a live slug.
  *
  * Self-rename (`fromSlug === toSlug`) is rejected with `SLUG_TAKEN` before any
  * DB read, preventing a self-loop redirect from being created.
  *
- * `fromSlug` is not size-capped: it is only a lookup key, so a value over the
+ * `fromSlug` is not size-capped: it serves as a lookup key, so a value over the
  * cap writes nothing unless an older version stored it, and renaming such a
  * legacy row to a short `toSlug` is the way to bring it under the cap.
  *
@@ -190,12 +250,11 @@ export const release = mutation({
  */
 export const rename = mutation({
   args: {
-    scope: v.string(),
-    fromSlug: v.string(),
-    toSlug: v.string(),
     bounds: lengthBounds,
+    fromSlug: v.string(),
+    scope: v.string(),
+    toSlug: v.string(),
   },
-  returns: reserveResult,
   handler: async (ctx, args) => {
     assertArgs(args);
     if (args.fromSlug === args.toSlug) {
@@ -213,55 +272,21 @@ export const rename = mutation({
       return { ok: false, reason: "SLUG_TAKEN" as const };
     }
     // The key the row was stored under (the 0.2.0 form for an older row).
-    const fromSlug = from.slug;
+    const move = { fromSlug: from.slug, scope: args.scope, toSlug };
     await ctx.db.patch("slugs", from._id, { slug: toSlug });
 
     // `toSlug` is a live name again: drop its own redirect first, so renaming
     // back (A->B, B->A) cannot repoint it into a self-loop A->A below.
-    await deleteRedirects(ctx, args.scope, "fromSlug", lookupKeys(args.toSlug));
-
-    const inbound = await ctx.db
-      .query("redirects")
-      .withIndex("by_scope_to", (q) =>
-        q.eq("scope", args.scope).eq("toSlug", fromSlug),
-      )
-      .collect();
-    for (const row of inbound) {
-      await ctx.db.patch("redirects", row._id, { toSlug });
-    }
-
-    // Moving a 0.2.0 row to its NFC form keeps the same name: no redirect.
-    const nfcFrom = storedSlug(fromSlug);
-    if (nfcFrom === toSlug) {
-      return { ok: true };
-    }
-    // Store the redirect under the NFC form, like every new row, so a later
-    // `reserve` of the name in any spelling deletes it, and drop one left under
-    // a 0.2.0 row's old form. If another row already holds the NFC form (a
-    // 0.2.0 row and a newer one can coexist), keep the old form so no redirect
-    // starts at a live slug.
-    let redirectFrom = fromSlug;
-    if (nfcFrom !== fromSlug && (await findSlug(ctx, args.scope, nfcFrom)) === null) {
-      redirectFrom = nfcFrom;
-      await deleteRedirects(ctx, args.scope, "fromSlug", [fromSlug]);
-    }
-    const existing = await ctx.db
-      .query("redirects")
-      .withIndex("by_scope_from", (q) =>
-        q.eq("scope", args.scope).eq("fromSlug", redirectFrom),
-      )
-      .first();
-    if (existing !== null) {
-      await ctx.db.patch("redirects", existing._id, { toSlug });
-    } else {
-      await ctx.db.insert("redirects", {
-        scope: args.scope,
-        fromSlug: redirectFrom,
-        toSlug,
-      });
-    }
+    await deleteRedirects(ctx, {
+      field: "fromSlug",
+      keys: lookupKeys(args.toSlug),
+      scope: args.scope,
+    });
+    await repointRedirects(ctx, move);
+    await recordRedirect(ctx, move);
     return { ok: true };
   },
+  returns: reserveResult,
 });
 
 /** Default and largest page size of {@link normalizeStoredSlugs}. */
@@ -274,40 +299,56 @@ const MAX_NORMALIZE_BATCH = 500;
  * a `slugs` row, `resourceRef` holds `slug` and `heldBy` holds `nfcSlug`. For a
  * `redirects` row, `slug` redirects to `toSlug` and `nfcSlug` to `otherToSlug`.
  */
-interface Conflict {
-  table: "slugs" | "redirects";
+type Conflict = {
+  heldBy?: string;
+  nfcSlug: string;
+  otherToSlug?: string;
+  resourceRef?: string;
   scope: string;
   slug: string;
-  nfcSlug: string;
-  resourceRef?: string;
-  heldBy?: string;
+  table: "redirects" | "slugs";
   toSlug?: string;
-  otherToSlug?: string;
-}
+};
 
 const conflictValidator = v.object({
-  table: v.union(v.literal("slugs"), v.literal("redirects")),
+  heldBy: v.optional(v.string()),
+  nfcSlug: v.string(),
+  otherToSlug: v.optional(v.string()),
+  resourceRef: v.optional(v.string()),
   scope: v.string(),
   slug: v.string(),
-  nfcSlug: v.string(),
-  resourceRef: v.optional(v.string()),
-  heldBy: v.optional(v.string()),
+  table: v.union(v.literal("slugs"), v.literal("redirects")),
   toSlug: v.optional(v.string()),
-  otherToSlug: v.optional(v.string()),
 });
 
 /**
- * JSON with every non-ASCII UTF-16 code unit escaped as `\uXXXX`, so an old
- * form and its NFC form differ visibly in the logs and the values can be
- * pasted into `npx convex run` arguments as is.
+ * Key order of a logged conflict. The log line is output, so its order is set
+ * here and not by the order of the object's keys.
  */
-function asciiJson(value: unknown): string {
-  let out = "";
-  for (const unit of JSON.stringify(value).split("")) {
-    const code = unit.charCodeAt(0);
-    out += code < 0x7f ? unit : `\\u${code.toString(16).padStart(4, "0")}`;
-  }
-  return out;
+const CONFLICT_LOG_KEYS: readonly (keyof Conflict)[] = [
+  "table",
+  "scope",
+  "slug",
+  "nfcSlug",
+  "resourceRef",
+  "heldBy",
+  "toSlug",
+  "otherToSlug",
+];
+
+/**
+ * A conflict as JSON, keys in {@link CONFLICT_LOG_KEYS} order, with every
+ * non-ASCII UTF-16 code unit escaped as `\uXXXX`, so an old form and its NFC
+ * form differ visibly in the logs and the values can be pasted into
+ * `npx convex run` arguments as is.
+ */
+function asciiJson(conflict: Conflict): string {
+  return JSON.stringify(conflict, [...CONFLICT_LOG_KEYS]).replaceAll(
+    // No `u` flag: each match is one UTF-16 code unit from U+007F up.
+    /[\u007F-\uFFFF]/g,
+    // eslint-disable-next-line unicorn/prefer-code-point -- each match is one UTF-16 code unit, which the escape needs; codePointAt would type it number | undefined
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 /**
@@ -318,38 +359,72 @@ function asciiJson(value: unknown): string {
 async function normalizeSlugRow(
   ctx: MutationCtx,
   row: Doc<"slugs">,
-): Promise<"unchanged" | "fixed" | Conflict> {
+): Promise<Outcome> {
   const slug = storedSlug(row.slug);
   if (slug === row.slug) {
     return "unchanged";
   }
   const holder = await ctx.db
     .query("slugs")
-    .withIndex("by_scope_slug", (q) => q.eq("scope", row.scope).eq("slug", slug))
+    .withIndex("by_scope_slug", (q) =>
+      q.eq("scope", row.scope).eq("slug", slug),
+    )
     .first();
   if (holder !== null) {
     return {
-      table: "slugs",
-      scope: row.scope,
-      slug: row.slug,
+      heldBy: holder.resourceRef,
       nfcSlug: slug,
       resourceRef: row.resourceRef,
-      heldBy: holder.resourceRef,
+      scope: row.scope,
+      slug: row.slug,
+      table: "slugs",
     };
   }
-  await ctx.db.patch("slugs", row._id, { slug });
-  const inbound = await ctx.db
-    .query("redirects")
-    .withIndex("by_scope_to", (q) =>
-      q.eq("scope", row.scope).eq("toSlug", row.slug),
-    )
-    .collect();
-  for (const redirect of inbound) {
-    await ctx.db.patch("redirects", redirect._id, { toSlug: slug });
-  }
-  // The NFC form is a live name now, so no redirect may start at it.
-  await deleteRedirects(ctx, row.scope, "fromSlug", [slug]);
+  await moveSlugRow(ctx, row, slug);
   return "fixed";
+}
+
+/**
+ * Patch `row` to `slug`, point the redirects that end at its old value at
+ * `slug`, and drop any redirect that starts at `slug`.
+ */
+async function moveSlugRow(
+  ctx: MutationCtx,
+  row: Doc<"slugs">,
+  slug: string,
+): Promise<void> {
+  await ctx.db.patch("slugs", row._id, { slug });
+  await repointRedirects(ctx, {
+    fromSlug: row.slug,
+    scope: row.scope,
+    toSlug: slug,
+  });
+  // The NFC form is a live name now, so no redirect may start at it.
+  await deleteRedirects(ctx, {
+    field: "fromSlug",
+    keys: [slug],
+    scope: row.scope,
+  });
+}
+
+/** The live `slugs` row and the redirect that start at `slug` in `scope`. */
+async function usesOf(
+  ctx: MutationCtx,
+  scope: string,
+  slug: string,
+): Promise<[Doc<"slugs"> | null, Doc<"redirects"> | null]> {
+  return Promise.all([
+    ctx.db
+      .query("slugs")
+      .withIndex("by_scope_slug", (q) => q.eq("scope", scope).eq("slug", slug))
+      .first(),
+    ctx.db
+      .query("redirects")
+      .withIndex("by_scope_from", (q) =>
+        q.eq("scope", scope).eq("fromSlug", slug),
+      )
+      .first(),
+  ]);
 }
 
 /**
@@ -361,41 +436,89 @@ async function normalizeSlugRow(
 async function normalizeRedirectRow(
   ctx: MutationCtx,
   row: Doc<"redirects">,
-): Promise<"unchanged" | "fixed" | Conflict> {
+): Promise<Outcome> {
   const fromSlug = storedSlug(row.fromSlug);
   if (fromSlug === row.fromSlug) {
     return "unchanged";
   }
-  const [live, other] = await Promise.all([
-    ctx.db
-      .query("slugs")
-      .withIndex("by_scope_slug", (q) =>
-        q.eq("scope", row.scope).eq("slug", fromSlug),
-      )
-      .first(),
-    ctx.db
-      .query("redirects")
-      .withIndex("by_scope_from", (q) =>
-        q.eq("scope", row.scope).eq("fromSlug", fromSlug),
-      )
-      .first(),
-  ]);
+  const [live, other] = await usesOf(ctx, row.scope, fromSlug);
   if (live !== null) {
     await ctx.db.delete("redirects", row._id);
     return "fixed";
   }
   if (other !== null) {
     return {
-      table: "redirects",
+      nfcSlug: fromSlug,
+      otherToSlug: other.toSlug,
       scope: row.scope,
       slug: row.fromSlug,
-      nfcSlug: fromSlug,
+      table: "redirects",
       toSlug: row.toSlug,
-      otherToSlug: other.toSlug,
     };
   }
   await ctx.db.patch("redirects", row._id, { fromSlug });
   return "fixed";
+}
+
+/** What {@link normalizeStoredSlugs} did with one row. */
+type Outcome = "fixed" | "unchanged" | Conflict;
+
+/** Normalize one page of `table`, one row after the other, in page order. */
+async function normalizePage(
+  ctx: MutationCtx,
+  table: "redirects" | "slugs",
+  paginationOpts: { cursor: null | string; numItems: number },
+): Promise<{ continueCursor: string; isDone: boolean; outcomes: Outcome[] }> {
+  const outcomes: Outcome[] = [];
+  if (table === "slugs") {
+    const result = await ctx.db.query("slugs").paginate(paginationOpts);
+    for (const row of result.page) {
+      outcomes.push(await normalizeSlugRow(ctx, row));
+    }
+    return {
+      continueCursor: result.continueCursor,
+      isDone: result.isDone,
+      outcomes,
+    };
+  }
+  const result = await ctx.db.query("redirects").paginate(paginationOpts);
+  for (const row of result.page) {
+    outcomes.push(await normalizeRedirectRow(ctx, row));
+  }
+  return {
+    continueCursor: result.continueCursor,
+    isDone: result.isDone,
+    outcomes,
+  };
+}
+
+/**
+ * `batch`, or {@link NORMALIZE_BATCH} when omitted.
+ *
+ * @throws `INVALID_ARGUMENT` when `batch` is not an integer from 1 to 500.
+ */
+function batchSize(batch = NORMALIZE_BATCH): number {
+  if (!Number.isInteger(batch) || batch < 1 || batch > MAX_NORMALIZE_BATCH) {
+    throw new ConvexError({
+      code: "INVALID_ARGUMENT",
+      message: `batch must be an integer from 1 to ${String(MAX_NORMALIZE_BATCH)}`,
+    });
+  }
+  return batch;
+}
+
+/**
+ * Where the next run of {@link normalizeStoredSlugs} starts after `page` of
+ * `table`: the next page, then `redirects` from the start, then `null` (done).
+ */
+function nextPage(
+  table: "redirects" | "slugs",
+  page: { continueCursor: string; isDone: boolean },
+): null | { cursor: null | string; table: "redirects" | "slugs" } {
+  if (!page.isDone) {
+    return { cursor: page.continueCursor, table };
+  }
+  return table === "slugs" ? { cursor: null, table: "redirects" } : null;
 }
 
 /**
@@ -414,45 +537,22 @@ async function normalizeRedirectRow(
  */
 export const normalizeStoredSlugs = internalMutation({
   args: {
-    table: v.optional(v.union(v.literal("slugs"), v.literal("redirects"))),
-    cursor: v.optional(v.union(v.string(), v.null())),
     batch: v.optional(v.number()),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    table: v.optional(v.union(v.literal("slugs"), v.literal("redirects"))),
   },
-  returns: v.object({
-    fixed: v.number(),
-    conflicts: v.array(conflictValidator),
-    isDone: v.boolean(),
-  }),
   handler: async (
     ctx,
     args,
-  ): Promise<{ fixed: number; conflicts: Conflict[]; isDone: boolean }> => {
+  ): Promise<{ conflicts: Conflict[]; fixed: number; isDone: boolean }> => {
     const table = args.table ?? "slugs";
-    const batch = args.batch ?? NORMALIZE_BATCH;
-    if (!Number.isInteger(batch) || batch < 1 || batch > MAX_NORMALIZE_BATCH) {
-      throw new ConvexError({
-        code: "INVALID_ARGUMENT",
-        message: `batch must be an integer from 1 to ${String(MAX_NORMALIZE_BATCH)}`,
-      });
-    }
-    const paginationOpts = { cursor: args.cursor ?? null, numItems: batch };
-    const outcomes: ("unchanged" | "fixed" | Conflict)[] = [];
-    let page: { isDone: boolean; continueCursor: string };
-    if (table === "slugs") {
-      const result = await ctx.db.query("slugs").paginate(paginationOpts);
-      for (const row of result.page) {
-        outcomes.push(await normalizeSlugRow(ctx, row));
-      }
-      page = result;
-    } else {
-      const result = await ctx.db.query("redirects").paginate(paginationOpts);
-      for (const row of result.page) {
-        outcomes.push(await normalizeRedirectRow(ctx, row));
-      }
-      page = result;
-    }
-    const fixed = outcomes.filter((outcome) => outcome === "fixed").length;
-    const conflicts = outcomes.filter(
+    const batch = batchSize(args.batch);
+    const page = await normalizePage(ctx, table, {
+      cursor: args.cursor ?? null,
+      numItems: batch,
+    });
+    const fixed = page.outcomes.filter((outcome) => outcome === "fixed").length;
+    const conflicts = page.outcomes.filter(
       (outcome): outcome is Conflict => typeof outcome === "object",
     );
     for (const conflict of conflicts) {
@@ -460,40 +560,41 @@ export const normalizeStoredSlugs = internalMutation({
         `normalizeStoredSlugs: NFC form already taken ${asciiJson(conflict)}`,
       );
     }
-    const next = page.isDone
-      ? table === "slugs"
-        ? { table: "redirects" as const, cursor: null }
-        : null
-      : { table, cursor: page.continueCursor };
+    const next = nextPage(table, page);
     if (next !== null) {
       await ctx.scheduler.runAfter(0, internal.mutations.normalizeStoredSlugs, {
         ...next,
         batch,
       });
     }
-    return { fixed, conflicts, isDone: next === null };
+    return { conflicts, fixed, isDone: next === null };
   },
+  returns: v.object({
+    conflicts: v.array(conflictValidator),
+    fixed: v.number(),
+    isDone: v.boolean(),
+  }),
 });
 
 /**
  * Test/repair escape hatch: insert a `slugs` row with no uniqueness check.
- * `internalMutation`, so it is never part of the public client API. Used to
+ * `internalMutation`, so it never becomes part of the public client API. Used to
  * simulate a stray duplicate `(scope, slug)` row (Convex indexes are not unique
  * constraints) and verify reads degrade via `.first()` instead of throwing.
  *
  * @returns `null`.
  */
 export const insertRaw = internalMutation({
-  args: { scope: v.string(), slug: v.string(), resourceRef: v.string() },
-  returns: v.null(),
+  args: { resourceRef: v.string(), scope: v.string(), slug: v.string() },
   handler: async (ctx, args) => {
     await ctx.db.insert("slugs", {
+      resourceRef: args.resourceRef,
       scope: args.scope,
       slug: args.slug,
-      resourceRef: args.resourceRef,
     });
     return null;
   },
+  returns: v.null(),
 });
 
 /**
@@ -505,14 +606,14 @@ export const insertRaw = internalMutation({
  * @returns `null`.
  */
 export const insertRedirectRaw = internalMutation({
-  args: { scope: v.string(), fromSlug: v.string(), toSlug: v.string() },
-  returns: v.null(),
+  args: { fromSlug: v.string(), scope: v.string(), toSlug: v.string() },
   handler: async (ctx, args) => {
     await ctx.db.insert("redirects", {
-      scope: args.scope,
       fromSlug: args.fromSlug,
+      scope: args.scope,
       toSlug: args.toSlug,
     });
     return null;
   },
+  returns: v.null(),
 });
